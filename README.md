@@ -12,6 +12,11 @@ Terracotta 为游玩 Minecraft: Java Edition 的玩家提供开箱即用的联�
 
 如下载缓慢，可尝试使用[国内镜像](https://gitee.com/burningtnt/Terracotta/releases)
 
+## AI 策略
+
+本软件的开发过程中未使用LLM，源代码树中也不包含LLM生成的代码。
+但，部分依赖或依赖的依赖可能部分或全部由 AI 开发。
+
 ## 许可
 本程序使用 [GNU Affero General Public License v3.0 or later](https://github.com/burningtnt/Terracotta/blob/master/LICENSE) 许可，并附有以下例外：
 

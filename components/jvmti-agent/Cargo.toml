@@ -1,0 +1,17 @@
+[package]
+name = "jvmti-agent"
+edition = "2024"
+
+[dependencies]
+lan-protocol.workspace = true
+lock.workspace = true
+
+jvmti-bindings = { workspace = true, features = ["embed"] }
+scopeguard.workspace = true
+java-bytecode.workspace = true
+anyhow.workspace = true
+parking_lot.workspace = true
+ureq = { workspace = true, default-features = false, features = [] }
+
+[lib]
+crate-type = ["cdylib"]

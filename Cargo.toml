@@ -1,82 +1,52 @@
 [package]
-name = "terracotta"
+name = "terracotta-project"
 version = "0.0.0-snapshot"
 edition = "2024"
-build = "build.rs"
-
-[package.metadata.easytier]
-version = "v2.5.0-terracotta.2"
 
 [workspace]
 resolver = "3"
-members = ["timestamp"]
+members = ["xtask", "components/macros", "components/core", "components/pc", "components/et-executable", "components/et-linkage", "components/jvmti-agent", "components/lock", "components/lan-protocol"]
 
-[workspace.package]
-version = "0.0.0-snapshot"
+[workspace.dependencies]
+macros = { path = "components/macros" }
+terracotta = { path = "components/core" }
+# pc = { path = "components/pc" }
+et-linkage = { path = "components/et-linkage" }
+et-executable = { path = "components/et-executable" }
+jvmti-agent = { path = "components/jvmti-agent" }
+lock = { path = "components/lock" }
+lan-protocol = { path = "components/lan-protocol" }
 
-[dependencies]
-cfg-if = "1.0.1"
-chrono = { version = "0.4.41", default-features = false, features = [
-    "clock",
-    "std",
-    "alloc",
-] }
-lazy_static = "1.5.0"
-libc = "0.2.174"
-local-ip-address = "0.6.7"
-num-bigint = "0.4.6"
-open = { version = "5.3.2", default-features = false }
-rand_core = { version = "0.9.3", features = ["os_rng"] }
-rocket = { version = "0.5.1", default-features = false, features = ["json"] }
-serde = "1.0.219"
-serde_json = "1.0.141"
-sevenz-rust2 = { version = "0.18.0", default-features = false, features = [
-    "util",
-] }
-socket2 = "0.6.0"
-winapi = { version = "0.3.9", default-features = false, features = ["winbase", "wincon", "handleapi", "processenv", "consoleapi", "sysinfoapi", "tlhelp32", "synchapi", "processthreadsapi", "minwindef"] }
-reqwest = { version = "0.12.22", default-features = false, features = ["charset", "http2", "rustls-tls", "deflate", "blocking"]}
-timestamp = { path = "timestamp" }
-hex = "0.4.3"
-rand_chacha = "0.9.0"
-parking_lot = "0.12.4"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.1"
-objc2-app-kit = "0.3.1"
-objc2-foundation = "0.3.1"
-objc2-web-kit = "0.3.1"
-native-dialog = "0.9.0"
-
-[target.'cfg(target_os = "android")'.dependencies]
-easytier = { git = "https://github.com/burningtnt/EasyTier.git", branch = "main"}
-jni = { version = "0.21.1", features = ["invocation"] }
-# These libraries are the necessities to interact with EasyTier. DO NOT upgrade their version.
-uuid = "1"
-toml = "0"
+anyhow = "1"
+chrono = "0"
+rand = "0"
+serde = "1"
+serde_json = "1"
+socket2 = "0"
 tokio = "1"
-cidr = { version = "0", features = ["serde"] }
+tokio-util = "0"
+local-ip-address = "0"
+async-trait = "0"
+futures-util = "0"
+scopeguard = "1"
+jvmti-bindings = "3.0.2"
+java-bytecode = { path = "D:/Projects/java-bytecode" } # TODO: Publish java-bytecode to GitHub
+ureq = "3"
+reqwest = "0"
+rocket = "0"
+parking_lot = "0"
+native-dialog = "0"
+open = "5"
+mid = "5.1.0"
 
-[build-dependencies]
-winresource = "0.1"
-sevenz-rust2 = { version = "0.18.0", default-features = false, features = [
-    "compress",
-    "util",
-] }
-reqwest = { version = "0.12.22", default-features = false, features = [
-    "rustls-tls", "charset", "http2", "system-proxy", "blocking", "zstd"
-] }
-zip = "4.3.0"
-toml = "0.9.4"
+windows-sys = "0"
+libc = "0"
+winresource = "0"
 
-[lib]
-crate-type = ["cdylib"]
-
-[[bin]]
-name = "terracotta"
-path = "src/main.rs"
 
 [profile.dev]
+opt-level = 1
+lto = "off"
 panic = "abort"
 debug = false
 strip = "debuginfo"
@@ -114,3 +84,4 @@ codegen-units = 64
 [profile.release-fast.package."*"]
 inherits = "release"
 codegen-units = 64
+

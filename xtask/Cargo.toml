@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+edition = "2024"
+build = "build.rs"
+
+[dependencies]
+owo-colors = { path = "C:/Users/Jacky/Downloads/owo-colors"}
+toml = "1"
+ureq = "3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

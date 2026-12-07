@@ -1,0 +1,17 @@
+[package]
+name = "terracotta"
+edition = "2024"
+build = "build.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono = {workspace = true }
+futures-util.workspace = true
+macros.workspace = true
+rand.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+async-trait.workspace = true

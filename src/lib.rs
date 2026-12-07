@@ -1,12 +1,3 @@
-#![feature(
-    panic_backtrace_config,
-    const_convert,
-    const_trait_impl,
-    unsafe_cell_access,
-    panic_update_hook,
-    internal_output_capture,
-    string_from_utf8_lossy_owned
-)]
 #![cfg(target_os = "android")]
 
 extern crate core;
@@ -56,11 +47,11 @@ use std::{
 pub mod controller;
 mod easytier;
 mod scaffolding;
-pub const MOTD: &'static str = "§6§l双击进入陶瓦联机大厅（请保持陶瓦运行）";
 
 mod mc;
 mod ports;
 mod once_cell;
+mod linkage_impl;
 
 lazy_static::lazy_static! {
     static ref ADDRESSES: Vec<IpAddr> = {
@@ -178,7 +169,7 @@ extern "system" fn jni_start<'l>(jenv: JNIEnv<'l>, clazz: JClass<'l>, dir: JStri
         "UI",
         "Welcome using Terracotta v{}, compiled at {}. Easytier: {}. Target: {}-{}-{}-{}.",
         env!("TERRACOTTA_VERSION"),
-        Utc.timestamp_millis_opt(timestamp::compile_time!() as i64)
+        Utc.timestamp_millis_opt(macros::compile_time!() as i64)
             .unwrap()
             .with_timezone(&FixedOffset::east_opt(8 * 3600).unwrap())
             .format("%Y-%m-%d %H:%M:%S"),
@@ -313,7 +304,7 @@ extern "system" fn jni_verify_room_code<'l>(jenv: JNIEnv<'l>, _: JClass<'l>, roo
 extern "system" fn jni_get_metadata<'l>(jenv: JNIEnv<'l>, _: JClass<'l>) -> JString<'l> {
     try_jvm! { |jenv|
         jenv.new_string(format!(
-            "{}\0{}\0{}", env!("TERRACOTTA_VERSION"), timestamp::compile_time!() as i64, env!("TERRACOTTA_ET_VERSION")
+            "{}\0{}\0{}", env!("TERRACOTTA_VERSION"), macros::compile_time!() as i64, env!("TERRACOTTA_ET_VERSION")
         )).unwrap()
     }
 }

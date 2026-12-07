@@ -1,0 +1,159 @@
+use crate::server::RuntimeContext;
+use core::str::FromStr;
+use rocket::serde::json::Json;
+use rocket::{get, http::Status, routes, Rocket, Build};
+use serde_json::{Value, json};
+use terracotta::controller::{AppState, ConnectionDifficulty, ExceptionType, Room};
+use terracotta::scaffolding::session::client::ClientSession;
+use terracotta::scaffolding::session::server::HostSession;
+
+#[get("/")]
+async fn get_state() -> Json<Value> {
+    let state = AppState::acquire().await;
+    let index = state.index();
+
+    Json(match &*state {
+        AppState::Ide => {
+            json!({"state": "waiting", "index": index})
+        }
+
+        AppState::Host { session: HostSession::Tier0, .. } => {
+            json!({"state": "host-scanning", "index": index})
+        }
+        AppState::Host { room, session: HostSession::Tier1 } => {
+            json!({"state": "host-starting", "index": index, "room": room.code})
+        }
+        AppState::Host { room, session: HostSession::Tier2(tier2) } => {
+            json!({"state": "host-ok", "index": index, "room": room.code, "profile_index": tier2.profile_version(), "profiles": tier2.profiles().collect::<Vec<_>>()})
+        }
+
+        AppState::Guest { room, session: ClientSession::Tier0 } => {
+            json!({"state": "guest-connecting", "index": index, "room": room.code})
+        }
+
+        AppState::Guest { room, session: ClientSession::Tier1(tier1) } => {
+            json!({"state": "guest-starting", "index": index, "room": room.code, "difficulty": match tier1.difficulty() {
+                ConnectionDifficulty::Unknown => "UNKNOWN",
+                ConnectionDifficulty::Easiest => "EASIEST",
+                ConnectionDifficulty::Simple => "SIMPLE",
+                ConnectionDifficulty::Medium => "MEDIUM",
+                ConnectionDifficulty::Tough => "TOUGH",
+            }})
+        }
+        AppState::Guest { session: ClientSession::Tier2(tier2), .. } => {
+            let url = if tier2.port() == 25565 { "127.0.0.1".into() } else { format!("127.0.0.1:{}", tier2.port()) };
+            json!({"state": "guest-ok", "index": index, "url": url, "profile_index": tier2.profile_version(), "profiles": tier2.profiles().collect::<Vec<_>>()})
+        }
+
+        AppState::Exception { kind, .. } => {
+            let kind = match kind {
+                ExceptionType::ConnectionCannotEstablish => 0,
+                ExceptionType::ConnectionLost => 1,
+                ExceptionType::EasyTierCrashed { is_host: false } => 2,
+                ExceptionType::EasyTierCrashed { is_host: true } | ExceptionType::ServerCannotLaunch => 3,
+                ExceptionType::MinecraftServerClosed => 4,
+                ExceptionType::ScaffoldingInternalException => 5,
+            };
+            json!({"state": "exception", "index": index, "type": kind})
+        }
+    })
+}
+
+#[get("/ide")]
+async fn set_state_ide() -> Status {
+    AppState::acquire().await.set(AppState::Ide);
+    Status::Ok
+}
+
+#[get("/scanning?<room>&<player>&<public_nodes>")]
+async fn set_state_scanning(room: Option<String>, player: Option<String>, public_nodes: Vec<String>) -> Status {
+    let room = match room {
+        Some(room) => {
+            let Ok(room) = Room::from_str(&room) else {
+                return Status::BadRequest;
+            };
+            room
+        }
+        None => Room::random()
+    };
+
+    let runtime = RuntimeContext::get();
+    HostSession::begin(AppState::capture().await, room, runtime.setup.machine_id.into(), player.unwrap_or_else(|| "Anonymous Player".into()), runtime.setup.vendor.into(), public_nodes).await;
+    Status::Ok
+}
+
+#[get("/guesting?<room>&<player>&<public_nodes>")]
+async fn set_state_guesting(room: &str, player: Option<String>, public_nodes: Vec<String>) -> Status {
+    let Ok(room) = Room::from_str(&room) else {
+        return Status::BadRequest;
+    };
+
+    let runtime = RuntimeContext::get();
+    ClientSession::connect(AppState::capture().await, room, runtime.setup.machine_id.into(), player.unwrap_or_else(|| "Anonymous Player".into()), runtime.setup.vendor.into(), public_nodes).await;
+    Status::Ok
+}
+
+
+#[get("/log?<fetch>")]
+fn download_log(fetch: Option<bool>) -> Result<Vec<u8>, Status> {
+    let runtime = RuntimeContext::get();
+
+    let fetch = fetch.unwrap_or(false);
+    if cfg!(target_os = "macos") && !fetch {
+        Err(match open::that(&runtime.log_path) {
+            Ok(_) => Status::NoContent,
+            Err(_) => Status::InternalServerError
+        })
+    } else {
+        let mut buf = Vec::new();
+        let Ok(_) = runtime.logger.acquire_log(&mut buf) else { return Err(Status::InternalServerError) };
+        Ok(buf)
+    }
+}
+
+#[get("/panic")]
+fn panic() {
+    std::process::exit(0);
+}
+
+#[get("/meta")]
+fn get_meta() -> Json<Value> {
+    Json(json!({
+        "version": env!("TERRACOTTA_VERSION"),
+        "compile_timestamp": macros::compile_time!().to_string(),
+        "easytier_version": RuntimeContext::ET_VERSION,
+
+        "target_tuple": format!(
+            "{}-{}-{}-{}",
+            env!("CARGO_CFG_TARGET_ARCH"),
+            env!("CARGO_CFG_TARGET_VENDOR"),
+            env!("CARGO_CFG_TARGET_OS"),
+            env!("CARGO_CFG_TARGET_ENV"),
+         ),
+        "target_arch": env!("CARGO_CFG_TARGET_ARCH"),
+        "target_vendor": env!("CARGO_CFG_TARGET_VENDOR"),
+        "target_os": env!("CARGO_CFG_TARGET_OS"),
+        "target_env": env!("CARGO_CFG_TARGET_ENV"),
+    }))
+}
+
+#[get("/.well-known/appspecific/com.chrome.devtools.json")]
+fn devtools() -> Status {
+    Status::NotFound
+}
+
+pub fn configure(rocket: Rocket<Build>) -> Rocket<Build> {
+    rocket.mount(
+        "/state",
+        routes![
+            get_state,
+            set_state_ide,
+            set_state_scanning,
+            set_state_guesting,
+            panic,
+            download_log,
+            get_meta,
+            devtools,
+        ],
+    )
+}

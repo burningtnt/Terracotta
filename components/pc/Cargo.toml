@@ -1,0 +1,42 @@
+[package]
+name = "platform-pc"
+edition = "2024"
+build = "build.rs"
+
+[dependencies]
+macros.workspace = true
+terracotta.workspace = true
+et-linkage.workspace = true
+et-executable.workspace = true
+jvmti-agent.workspace = true
+lock.workspace = true
+
+chrono.workspace = true
+reqwest = { workspace = true, default-features = false, features = ["charset"] }
+rocket = { workspace = true, default-features = false, features = ["json"] }
+serde_json.workspace = true
+native-dialog.workspace = true
+open.workspace = true
+anyhow.workspace = true
+scopeguard.workspace = true
+async-trait.workspace = true
+tokio-util.workspace = true
+parking_lot.workspace = true
+local-ip-address.workspace = true
+tokio.workspace = true
+socket2.workspace = true
+mid.workspace = true
+
+[target.'cfg(all(target_family = "windows"))'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp"] }
+
+[target.'cfg(all(target_family = "unix"))'.dependencies]
+libc.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+
+[features]
+default = ["et-linkage"]
+et-executable = []
+et-linkage = []

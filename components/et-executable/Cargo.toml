@@ -1,0 +1,18 @@
+[package]
+name = "et-executable"
+edition = "2024"
+
+[package.metadata.easytier]
+repository = "EasyTier/Easytier"
+version = "v2.6.4"
+
+[dependencies]
+macros = { path = "../macros" }
+terracotta = { path = "../core"}
+tokio = "1"
+tokio-util = "0.7.19"
+anyhow = "1"
+async-trait = "0.1.92"
+
+[build-dependencies]
+toml = "1"

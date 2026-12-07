@@ -98,7 +98,7 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: 11076708
-          packages: 'build-tools;34.0.0 ndk;26.0.10792818 tools platform-tools platforms;android-34 '
+          packages: 'build-tools;34.0.0 ndk;26.0.10792818 tools components-tools platforms;android-34 '
       - name: Install cargo-ndk and protobuf-compiler (Android)
         if: ${{ matrix.os == 'android' }}
         run: |
@@ -135,7 +135,7 @@ jobs:
           cargo +nightly zigbuild --release --bin terracotta --target "${{ matrix.target }}.${{ matrix.glibc-version }}"
       - name: Build (freebsd x86_64)
         if: ${{ contains(fromJSON('["x86_64"]'), matrix.arch) && matrix.os == 'freebsd' }}
-        uses: cross-platform-actions/action@v1.0.0
+        uses: cross-components-actions/action@v1.0.0
         with:
           operating_system: freebsd
           architecture: ${{ matrix.arch }}

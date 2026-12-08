@@ -32,14 +32,7 @@ pub struct RuntimeContext {
 }
 
 impl RuntimeContext {
-    #[cfg(all(feature = "et-linkage", feature = "et-executable"))]
-    compile_error!("Features `et-linkage` and `et-executable` are mutually exclusive.");
-
-    pub const ET_VERSION: &str = cfg_select! {
-        feature = "et-linkage" => et_linkage::VERSION,
-        feature = "et-executable" => et_executable::VERSION,
-        _ => compile_error!("Either `et-linkage` or `et-executable` must be enabled.")
-    };
+    pub const ET_VERSION: &str = et_linkage::VERSION;
 
     pub fn get() -> &'static RuntimeContext {
         unsafe { LOGGER.get().read_volatile() }.expect("Application must initialize logging context!")
@@ -76,10 +69,7 @@ impl terracotta::Context for &RuntimeContext {
     }
 
     async fn invoke_easytier(&self, arguments: &[Argument]) -> anyhow::Result<Box<dyn EasyTier>> {
-        cfg_select! {
-            feature = "et-linkage" => et_linkage::invoke_easytier(arguments, None).await,
-            feature = "et-executable" => et_executable::invoke_easytier(arguments).await
-        }
+        et_linkage::invoke_easytier(arguments, None).await
     }
 
     fn acquire_version(&self) -> &str {
@@ -98,10 +88,9 @@ pub fn execute(lockfile: PrimaryStateLarva, mode: ApplicationArgument) -> anyhow
     let mut logging = std::env::current_dir()?;
     logging.push("logs");
     logging.push(format!(
-        "{:04}-{:02}-{:02}-{:02}-{:02}-{:02}-{}.log",
+        "{:04}-{:02}-{:02}-{:02}-{:02}-{:02}.log",
         now.year(), now.month(), now.day(),
-        now.hour(), now.minute(), now.second(),
-        std::process::id()
+        now.hour(), now.minute(), now.second()
     ));
 
     let runtime: &_ = Box::leak(Box::new(RuntimeContext { setup: mode, logger: Logger::new(&logging)?, log_path: logging }));

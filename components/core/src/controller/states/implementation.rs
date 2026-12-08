@@ -99,7 +99,7 @@ impl AppStateContainer {
         self.into_capture()
     }
 
-    pub fn index(&self) -> u32 {
+    pub fn version(&self) -> u32 {
         self.state.index
     }
 

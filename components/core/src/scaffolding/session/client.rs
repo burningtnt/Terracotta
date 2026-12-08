@@ -307,15 +307,14 @@ impl ClientSession {
                 }
             };
 
-            let Some(container) = capture.try_capture().await else { return };
-            let (ok, _) = container.update_result(|state| {
-                let AppState::Guest { session: ClientSession::Tier2(ClientSessionTier2 { profiles: client_profiles, .. }), .. } = state else { unreachable!() };
 
+            let result = {
+                let Some(mut container) = capture.try_capture().await else { return };
+                let AppState::Guest { session: ClientSession::Tier2(ClientSessionTier2 { profiles: client_profiles, .. }), .. } = &mut *container else { unreachable!() };
                 client_profiles.set(&server_profiles)
-                    .inspect_err(|e| logging!("ScaffoldingGuest", "Received illegal player information: {:?}", e))
-                    .is_ok()
-            });
-            if !ok {
+            };
+            if let Err(e) = result {
+                logging!("ScaffoldingGuest", "Received illegal player information: {:?}", e);
                 return raise(capture, ExceptionType::ScaffoldingInternalException).await;
             }
 

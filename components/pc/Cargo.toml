@@ -7,7 +7,6 @@ build = "build.rs"
 macros.workspace = true
 terracotta.workspace = true
 et-linkage.workspace = true
-et-executable.workspace = true
 jvmti-agent.workspace = true
 lock.workspace = true
 
@@ -35,8 +34,3 @@ libc.workspace = true
 
 [build-dependencies]
 winresource.workspace = true
-
-[features]
-default = ["et-linkage"]
-et-executable = []
-et-linkage = []

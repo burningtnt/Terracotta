@@ -5,13 +5,13 @@ edition = "2024"
 [dependencies]
 macros = { path = "../macros" }
 terracotta = { path = "../core"}
-easytier = { git = "https://github.com/burningtnt/EasyTier.git", tag = "v2.6.4-terracotta.1" }
-tokio = "1"
-tokio-util = "0.7.19"
-toml = "1"
-anyhow = "1"
-cidr = "0"
-async-trait = "0.1.92"
+easytier.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+anyhow.workspace = true
+cidr.workspace = true
+async-trait.workspace = true
 
 [build-dependencies]
-toml = "1"
+toml.workspace = true

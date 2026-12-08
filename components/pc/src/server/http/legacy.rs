@@ -10,7 +10,7 @@ use terracotta::scaffolding::session::server::HostSession;
 #[get("/")]
 async fn get_state() -> Json<Value> {
     let state = AppState::acquire().await;
-    let index = state.index();
+    let index = state.version();
 
     Json(match &*state {
         AppState::Ide => {

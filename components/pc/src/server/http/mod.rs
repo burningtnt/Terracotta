@@ -11,6 +11,7 @@ use tokio::sync::mpsc::Receiver;
 use crate::server::RuntimeContext;
 
 mod legacy;
+mod v1;
 
 enum Event {
     Started { port: u16, shutdown: Shutdown },
@@ -25,6 +26,8 @@ pub fn server_main(lockfile: PrimaryStateLarva, mode: ApplicationSetup) -> anyho
         ..Default::default()
     });
     let rocket = legacy::configure(rocket);
+    let rocket = v1::configure(rocket);
+    let rocket = rocket.manage(mode);
 
     let runtime = Builder::new_multi_thread()
         .enable_all()

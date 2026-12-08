@@ -4,7 +4,8 @@ edition = "2024"
 build = "build.rs"
 
 [dependencies]
-owo-colors = { path = "C:/Users/Jacky/Downloads/owo-colors"}
+owo-colors = { path = "C:/Users/Jacky/Downloads/owo-colors"} # TODO: Replace this with the official owo-colors lib. I didn't make any change to its code.
 toml = "1"
 ureq = "3"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+indicatif = "0"

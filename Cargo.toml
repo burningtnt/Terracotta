@@ -5,26 +5,32 @@ edition = "2024"
 
 [workspace]
 resolver = "3"
-members = ["xtask", "components/macros", "components/core", "components/pc", "components/et-executable", "components/et-linkage", "components/jvmti-agent", "components/lock", "components/lan-protocol"]
+members = ["xtask", "components/macros", "components/core", "components/pc", "components/et-linkage", "components/jvmti-agent", "components/lock", "components/lan-protocol"]
+
+[package.metadata.terracotta.easytier]
+repository = "EasyTier/Easytier"
+version = "v2.6.4"
 
 [workspace.dependencies]
 macros = { path = "components/macros" }
 terracotta = { path = "components/core" }
 # pc = { path = "components/pc" }
 et-linkage = { path = "components/et-linkage" }
-et-executable = { path = "components/et-executable" }
 jvmti-agent = { path = "components/jvmti-agent" }
 lock = { path = "components/lock" }
 lan-protocol = { path = "components/lan-protocol" }
 
 anyhow = "1"
 chrono = "0"
+cidr = "0"
+easytier = { git = "https://github.com/burningtnt/EasyTier.git", tag = "v2.6.4-terracotta.1", default-features = false, features = ["websocket", "smoltcp", "kcp", "faketcp", "zstd"] }
 rand = "0"
 serde = "1"
 serde_json = "1"
 socket2 = "0"
 tokio = "1"
 tokio-util = "0"
+toml = "1"
 local-ip-address = "0"
 async-trait = "0"
 futures-util = "0"

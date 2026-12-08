@@ -1,4 +1,4 @@
-#![cfg_attr(all(target_os = "windows"), windows_subsystem = "windows")]
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![cfg_attr(
     all(target_os = "windows"),
     feature(panic_update_hook, internal_output_capture)
@@ -18,6 +18,7 @@ extern crate core;
 mod logger;
 mod server;
 
+use crate::server::RuntimeContext;
 use anyhow::Context;
 use lock::{LockState, SecondaryState};
 use rocket::serde::json::serde_json;
@@ -25,12 +26,7 @@ use rocket::tokio;
 use rocket::tokio::runtime::LocalOptions;
 use std::fs::File;
 use std::path::Path;
-use std::{
-    env, fs,
-    io::Write,
-    time::Duration,
-};
-use crate::server::RuntimeContext;
+use std::{env, fs, io::Write, time::Duration};
 
 const MOTD: &str = "§6§l陶瓦联机大厅";
 
@@ -86,19 +82,22 @@ fn main() {
         _ =>  std::panic::BacktraceStyle::Full,
     });
 
-    fn main_panic() {
-        println!("Welcoming using Terracotta | 陶瓦联机");
-        println!("Usage: terracotta [OPTIONS]");
-        println!("Options:");
-        println!("  --help:        Print this help message");
-        println!("  --hmcl <file>: Run terracotta with the Port Transfer Protocol 'HMCL'");
+    match env::args().skip(1).map(|arg| arg.leak() as &_).collect::<Vec<_>>().as_slice() {
         #[cfg(debug_assertions)]
-        println!("  --dev:         Run terracotta in development environment.");
-    }
-
-    let arguments = env::args().skip(1).collect::<Vec<_>>();
-    match arguments.len() {
-        0 => {
+        ["--dev", port_transfer] => {
+            main_general(ApplicationArgument::new(port_transfer.to_string())).unwrap();
+        }
+        ["--hmcl", port_transfer] => {
+            if let Err(e) = main_general(ApplicationArgument::new(port_transfer.to_string())) {
+                let _ = native_dialog::DialogBuilder::message()
+                    .set_level(native_dialog::MessageLevel::Error)
+                    .set_title("Terracotta | 陶瓦联机")
+                    .set_text(format!("陶瓦联机初始化失败，请尝试重启计算机。\n\n 错误信息：{:?}", e))
+                    .alert()
+                    .show();
+            };
+        },
+        _ => {
             let _ = native_dialog::DialogBuilder::message()
                 .set_level(native_dialog::MessageLevel::Error)
                 .set_title("Terracotta | 陶瓦联机")
@@ -109,21 +108,7 @@ fn main() {
                 .show();
             let _ = open::that("https://hmcl.huangyuhui.net/");
         }
-        2 => match arguments[0].as_str() {
-            "--hmcl" => {
-                if let Err(e) = main_general(ApplicationArgument::new(arguments[1].clone())) {
-                    let _ = native_dialog::DialogBuilder::message()
-                        .set_level(native_dialog::MessageLevel::Error)
-                        .set_title("Terracotta | 陶瓦联机")
-                        .set_text(format!("陶瓦联机初始化失败，请尝试重启计算机。\n\n 错误信息：{:?}", e))
-                        .alert()
-                        .show();
-                };
-            }
-            _ => main_panic(),
-        },
-        _ => main_panic(),
-    };
+    }
 }
 
 const TIMEOUT: Option<Duration> = Some(Duration::from_secs(5));

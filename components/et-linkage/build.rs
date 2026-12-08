@@ -1,14 +1,14 @@
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::{env, fs};
-use std::path::Path;
 
 fn main() {
-    let input = fs::read_to_string(Path::new(&get_var("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap()
-        .parse::<toml::Table>().unwrap();
-    let version = input.get("dependencies").unwrap().as_table().unwrap()
-        .get("easytier").unwrap().as_table().unwrap()
-        .get("tag").unwrap().as_str().unwrap();
-
+    let mut path = PathBuf::from(get_var("CARGO_MANIFEST_DIR"));
+    path.pop();
+    path.pop();
+    path.push("Cargo.toml");
+    let input = fs::read_to_string(path).unwrap().parse::<toml::Table>().unwrap();
+    let version = input["workspace"]["dependencies"]["easytier"]["tag"].as_str().unwrap();
     println!("cargo::rustc-env=TERRACOTTA_ET_VERSION={}", version);
 }
 

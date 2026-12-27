@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 pub mod fakeserver;
 pub mod scanning;
 pub mod servermonitor;
+pub mod attach;
 
 fn acquire_addresses() -> Vec<IpAddr> {
     let mut addresses: Vec<IpAddr> = vec![];

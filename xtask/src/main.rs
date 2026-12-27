@@ -2,11 +2,9 @@ extern crate core;
 
 use crate::easytier::EasyTierFiles;
 use indicatif::MultiProgress;
-use std::ffi::OsStr;
-use std::fs::File;
-use std::path::Path;
-use std::process::Command;
 use std::env;
+use std::ffi::OsStr;
+use std::process::Command;
 
 mod easytier;
 mod progress;
@@ -26,26 +24,14 @@ fn main() {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["build"] | ["build", "--dev"] => todo!(),
+        ["build"] | ["build", "--dev"] => build_dev(&progress),
         ["build", "--release"] => todo!(),
         ["dev"] => {
-            delegate(CARGO, ["build", "--target", TARGET, "--package", "platform-pc", "--package", "jvmti-agent"]);
-            EasyTierFiles::current_target()
-                .extract_to(Path::new(ROOT).join("target/debug"), &progress);
+            build_dev(&progress);
 
-            let mut from = Path::new(ROOT).join("target");
-            from.push(TARGET);
-            from.push("debug/platform-pc.exe");
-            let to = Path::new(ROOT).join("target/debug/platform-pc.exe");
-            progress::copy(
-                &progress, "Copying", "Copied", "Platform PC", 0,
-                &mut File::open(&from).unwrap_or_else(|e| fatal!("Cannot open {}: {}", from.display(), e)),
-                &mut File::create(&to).unwrap_or_else(|e| fatal!("Cannot open {}: {}", to.display(), e)),
-            ).unwrap_or_else(|e| fatal!("Unable to copy {} to {}: {}", from.display(), to.display(), e));
-
-            if let Err(e) = Command::new(&to)
-                .args([OsStr::new("--dev"), Path::new(ROOT).join("target/tmp/running-terracotta").as_os_str()])
-                .current_dir(Path::new(ROOT).join("target/debug"))
+            if let Err(e) = Command::new(join!(ROOT, "target/debug/platform-pc.exe"))
+                .args([OsStr::new("--dev"), join!(ROOT, "target/tmp/running-terracotta").as_os_str()])
+                .current_dir(join!(ROOT, "target/debug"))
                 .status() {
                 fatal!("Cannot launch platform-pc: {}", e);
             }
@@ -56,6 +42,23 @@ fn main() {
     }
 }
 
+fn build_dev(progress: &MultiProgress) {
+    delegate(CARGO, ["build", "--target", TARGET, "--package", "platform-pc", "--package", "jvmti-agent"]);
+    EasyTierFiles::current_target()
+        .extract_to(join!(ROOT, "target/debug"), progress);
+
+    progress::copy_file(
+        progress, "Executable PDB",
+        join!(ROOT, "target", TARGET, "debug/platform_pc.pdb"),
+        join!(ROOT, "target/debug/platform_pc.pdb"));
+
+    progress::copy_file(
+        progress, "Executable",
+        join!(ROOT, "target", TARGET, "debug/platform-pc.exe"),
+        join!(ROOT, "target/debug/platform-pc.exe")
+    );
+}
+
 fn delegate<S, I, E>(program: S, args: I)
 where
     S: AsRef<OsStr>,
@@ -64,19 +67,11 @@ where
 {
     let program = program.as_ref();
 
-    let temp = Path::new(ROOT).join("target").join("tmp");
-    if let Err(e) = std::fs::create_dir_all(&temp) {
-        fatal!("Cannot create the temporary directory {}: {}", temp.display(), e);
-    }
-
     let mut command = Command::new(program);
 
     command
         .args(args)
-        .current_dir(ROOT)
-        .env("TMP", &temp)
-        .env("TEMP", &temp)
-        .env("TMPDIR", &temp);
+        .current_dir(ROOT);
     for (name, _) in env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"CARGO_") {
             command.env_remove(&name);
@@ -89,10 +84,22 @@ where
 }
 
 #[macro_export]
+macro_rules! join {
+    ($($part:expr),+ $(,)?) => {{
+        let mut path = ::std::path::PathBuf::new();
+        $(
+            path.push(::core::convert::AsRef::<::std::ffi::OsStr>::as_ref(&$part));
+        )+
+        path
+    }};
+}
+
+#[macro_export]
 macro_rules! fatal {
     ($($arg:tt)*) => {{
-        ::std::print!("{}: ", <&str as ::owo_colors::OwoColorize>::red(&"error"));
-        ::std::println!($($arg)*);
+        ::std::eprint!("{}: ", <&str as ::owo_colors::OwoColorize>::red(&"error"));
+        ::std::eprintln!($($arg)*);
+        // ::std::eprintln!("{}", ::std::backtrace::Backtrace::force_capture());
         ::std::process::exit(1)
     }}
 }

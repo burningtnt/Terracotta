@@ -1,5 +1,6 @@
 use anyhow::Context;
 use easytier::common::config::{ConfigFileControl, ConfigFilePermission, TomlConfigLoader};
+use easytier::common::global_ctx::GlobalCtxEvent;
 use easytier::launcher::NetworkInstance;
 use easytier::proto::api::config::{ConfigPatchAction, InstanceConfigPatch, PatchConfigRequest, PortForwardPatch};
 use easytier::proto::api::instance::{ListRouteRequest, ShowNodeInfoRequest};
@@ -7,20 +8,22 @@ use easytier::proto::common::{PortForwardConfigPb, SocketType};
 use easytier::proto::rpc_types::controller::BaseController;
 use easytier::rpc_service::InstanceRpcService;
 use std::iter::once;
+use std::mem;
 use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 use terracotta::easytier::argument::{Argument, PortForward, Proto};
 use terracotta::easytier::{EasyTier, EasyTierMember, NatType};
 use tokio::runtime::Runtime;
 use tokio::select;
+use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 use toml::{Table, Value};
+use terracotta::logging;
 
 pub const VERSION: &str = env!("TERRACOTTA_ET_VERSION");
 
@@ -34,8 +37,8 @@ pub type TunFd = Option<i32>;
 pub type TunFdConfigurator = Arc<dyn Fn(TunConfiguration) -> Pin<Box<dyn Future<Output=TunFd> + Send>> + Send + Sync>;
 
 struct EasyTierInstance {
-    cancel_token: CancellationToken,
-    runtime: Arc<Runtime>,
+    event_receiver: broadcast::Receiver<GlobalCtxEvent>,
+    runtime: Option<Runtime>,
     service: Arc<dyn InstanceRpcService>,
 }
 
@@ -48,10 +51,10 @@ pub async fn invoke_easytier(
         TomlConfigLoader::new_from_str(&configuration)?,
         ConfigFileControl {
             path: None,
-            permission: ConfigFilePermission::from(0u8)
+            permission: ConfigFilePermission::from(0u8),
         },
     );
-    let mut receiver = instance.start().context("Cannot launch EasyTier.")?;
+    let mut event_receiver = instance.start().context("Cannot launch EasyTier.")?;
 
     let service = 'service: {
         for _ in 0..20 {
@@ -67,39 +70,39 @@ pub async fn invoke_easytier(
         anyhow::bail!("Cannot access API service: EasyTier failed to launch in 10s");
     };
 
-    let cancel_token = CancellationToken::new();
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_name("easytier-worker")
+        .worker_threads(1)
         .enable_all()
         .build()?;
-    let runtime = Arc::new(runtime);
 
     if let Some(tun_fd_callback) = tun_fd_callback {
-        spawn_tun_fd_configurator(
-            &runtime,
-            tun_fd_callback,
-            instance.get_tun_fd_sender().context("Cannot access tun_fd_sender.")?,
-            service.clone(),
-        );
+        runtime.spawn(spawn_tun_fd_configurator(service.clone(), tun_fd_callback, instance.get_tun_fd_sender().context("Cannot access tun_fd_sender.")?));
     }
 
-    let cancel_token2 = cancel_token.clone();
-    let runtime2 = runtime.clone();
-    thread::spawn(move || {
-        runtime2.block_on(async move {
+    {
+        let mut event_receiver = replace(event_receiver.resubscribe(), &mut event_receiver);
+        tokio::spawn(async move {
             loop {
-                select! {
-                  _ = cancel_token2.cancelled() => return,
-                    msg = receiver.recv() => {
-                        if matches!(msg, Err(RecvError::Closed)) {
-                            cancel_token2.cancel();
-                        }
-                    }
+                match event_receiver.recv().await {
+                    Ok(GlobalCtxEvent::PeerAdded(peer)) => logging!("EasyTier", "[{:08X}] new peer added", peer),
+                    Ok(GlobalCtxEvent::PeerRemoved(peer)) => logging!("EasyTier", "[{:08X}] new peer removed", peer),
+                    Ok(GlobalCtxEvent::PeerConnAdded(conn_info)) => logging!("EasyTier", "[{:08X}] new peer connection added", conn_info.peer_id),
+                    Ok(GlobalCtxEvent::PeerConnRemoved(conn_info)) => logging!("EasyTier", "[{:08X}] new peer connection lost", conn_info.peer_id),
+                    Ok(_) => {},
+                    Err(RecvError::Closed) if let Some(message) = instance.get_latest_error_msg() => logging!("Easytier", "Error: {}", message),
+                    Err(RecvError::Closed) => logging!("Easytier", "Instance closed peacefully"),
+                    Err(RecvError::Lagged(_)) => {},
                 }
             }
         });
-    });
+    }
 
-    Ok(Box::new(EasyTierInstance { service, cancel_token, runtime }))
+    Ok(Box::new(EasyTierInstance { event_receiver, service, runtime: Some(runtime) }))
+}
+
+fn replace<T>(new: T, legacy: &mut T) -> T {
+    mem::replace(legacy, new)
 }
 
 async fn option<F, R>(f: F) -> anyhow::Result<R>
@@ -109,61 +112,58 @@ where
     f().await
 }
 
-fn spawn_tun_fd_configurator(
-    runtime: &Runtime,
+async fn spawn_tun_fd_configurator(
+    service: Arc<dyn InstanceRpcService>,
     tun_fd_callback: TunFdConfigurator,
     tun_fd: Sender<TunFd>,
-    service: Arc<dyn InstanceRpcService>,
 ) {
-    runtime.spawn(async move {
-        let mut p_address = None;
-        let mut p_proxy_cidrs = None;
-        let mut p_cancellation = CancellationToken::new();
+    let mut p_address = None;
+    let mut p_proxy_cidrs = None;
+    let mut p_cancellation = CancellationToken::new();
 
-        loop {
-            let address = option(async || {
-                let address = service.get_peer_manage_service()
-                    .show_node_info(BaseController::default(), ShowNodeInfoRequest::default()).await?
-                    .node_info.context("??? You don't have node_info ???")?
-                    .ipv4_addr
-                    .parse::<cidr::Ipv4Inet>()?;
-                Ok((address.address(), address.network_length()))
-            }).await.ok();
+    loop {
+        let address = option(async || {
+            let address = service.get_peer_manage_service()
+                .show_node_info(BaseController::default(), ShowNodeInfoRequest::default()).await?
+                .node_info.context("??? You don't have node_info ???")?
+                .ipv4_addr
+                .parse::<cidr::Ipv4Inet>()?;
+            Ok((address.address(), address.network_length()))
+        }).await.ok();
 
-            let proxy_cidrs = option(async || Ok(service.get_peer_manage_service()
-                .list_route(BaseController::default(), ListRouteRequest::default()).await?
-                .routes
-                .into_iter()
-                .flat_map(|route| route.proxy_cidrs)
-                .collect::<Vec<_>>())
-            ).await.ok();
+        let proxy_cidrs = option(async || Ok(service.get_peer_manage_service()
+            .list_route(BaseController::default(), ListRouteRequest::default()).await?
+            .routes
+            .into_iter()
+            .flat_map(|route| route.proxy_cidrs)
+            .collect::<Vec<_>>())
+        ).await.ok();
 
-            if (p_address != address || p_proxy_cidrs != proxy_cidrs) &&
-                let Some((address, network_length)) = address &&
-                let Some(proxy_cidrs) = &proxy_cidrs
-            {
-                p_cancellation.cancel();
-                p_cancellation = CancellationToken::new();
+        if (p_address != address || p_proxy_cidrs != proxy_cidrs) &&
+            let Some((address, network_length)) = address &&
+            let Some(proxy_cidrs) = &proxy_cidrs
+        {
+            p_cancellation.cancel();
+            p_cancellation = CancellationToken::new();
 
-                let p_cancellation = p_cancellation.clone();
-                let tun_fd_callback = tun_fd_callback.clone();
-                let proxy_cidrs = proxy_cidrs.clone();
-                let tun_fd = tun_fd.clone();
-                tokio::spawn(async move {
-                    select! {
-                            _ = p_cancellation.cancelled() => {},
-                            fd = tun_fd_callback(TunConfiguration { address, network_length, proxy_cidrs }) => {
-                                let _ = tun_fd.send(fd).await;
-                            }
-                        }
-                });
-            }
-
-            p_address = address;
-            p_proxy_cidrs = proxy_cidrs;
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            let p_cancellation = p_cancellation.clone();
+            let tun_fd_callback = tun_fd_callback.clone();
+            let proxy_cidrs = proxy_cidrs.clone();
+            let tun_fd = tun_fd.clone();
+            tokio::spawn(async move {
+                select! {
+                    _ = p_cancellation.cancelled() => {},
+                    fd = tun_fd_callback(TunConfiguration { address, network_length, proxy_cidrs }) => {
+                        let _ = tun_fd.send(fd).await;
+                    }
+                }
+            });
         }
-    });
+
+        p_address = address;
+        p_proxy_cidrs = proxy_cidrs;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
 }
 
 fn make_configuration_table(arguments: &[Argument]) -> Table {
@@ -248,10 +248,23 @@ fn make_configuration_table(arguments: &[Argument]) -> Table {
     table
 }
 
+impl EasyTierInstance {
+    fn runtime(&self) -> &Runtime {
+        self.runtime.as_ref().expect("Runtime shouldn't be dropped before EasyTierInstance is dropped.")
+    }
+}
+
 #[async_trait::async_trait]
 impl EasyTier for EasyTierInstance {
     async fn stopped(&self) {
-        self.cancel_token.cancelled().await
+        let mut rx = self.event_receiver.resubscribe();
+
+        loop {
+            match rx.recv().await {
+                Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return,
+            }
+        }
     }
 
     async fn get_players(&self) -> anyhow::Result<Vec<EasyTierMember>> {
@@ -259,7 +272,7 @@ impl EasyTier for EasyTierInstance {
             Some(Ipv4Addr::from_octets(address?.address?.addr.to_be_bytes()))
         }
         fn parse_stun_info(stun_info: Option<easytier::proto::common::StunInfo>) -> NatType {
-            stun_info.map_or_else(|| NatType::Unknown, |stun| match stun.udp_nat_type() {
+            stun_info.map_or(NatType::Unknown, |stun| match stun.udp_nat_type() {
                 easytier::proto::common::NatType::Unknown => NatType::Unknown,
                 easytier::proto::common::NatType::OpenInternet => NatType::OpenInternet,
                 easytier::proto::common::NatType::NoPat => NatType::NoPAT,
@@ -274,7 +287,7 @@ impl EasyTier for EasyTierInstance {
         }
 
         let service = self.service.clone();
-        self.runtime.spawn(async move {
+        self.runtime().spawn(async move {
             let neighbours = service.get_peer_manage_service()
                 .list_route(BaseController::default(), ListRouteRequest::default())
                 .await.context("cannot invoke list_route")?
@@ -319,7 +332,7 @@ impl EasyTier for EasyTierInstance {
             .collect::<Vec<PortForwardPatch>>();
 
         let service = self.service.clone();
-        self.runtime.spawn(async move {
+        self.runtime().spawn(async move {
             service.get_config_service()
                 .patch_config(BaseController::default(), PatchConfigRequest {
                     patch: Some(InstanceConfigPatch { port_forwards, ..Default::default() }),
@@ -333,6 +346,6 @@ impl EasyTier for EasyTierInstance {
 
 impl Drop for EasyTierInstance {
     fn drop(&mut self) {
-        self.cancel_token.cancel();
+        self.runtime.take().expect("EasyTierInstance will be dropped once.").shutdown_background();
     }
 }

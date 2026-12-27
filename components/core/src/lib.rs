@@ -17,7 +17,7 @@ pub mod easytier;
 mod ports;
 pub mod scaffolding;
 
-static CONTEXT: OnceLock<&'static dyn Context> = OnceLock::new();
+pub static CONTEXT: OnceLock<&'static dyn Context> = OnceLock::new();
 
 #[macro_export]
 macro_rules! context {
@@ -37,7 +37,7 @@ macro_rules! logging {
 pub trait Context: Send + Sync {
     fn log(&self, module: &str, msg: std::fmt::Arguments<'_>);
 
-    async fn scan_minecraft_servers(&self) -> tokio::sync::watch::Receiver<u16>;
+    async fn scan_minecraft_servers(&self) -> tokio::sync::oneshot::Receiver<u16>;
 
     async fn monitor_minecraft_server(&self, port: u16) -> tokio::sync::watch::Receiver<Option<bool>>;
 

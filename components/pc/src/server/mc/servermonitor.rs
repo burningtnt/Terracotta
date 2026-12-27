@@ -8,7 +8,7 @@ use tokio::{
 };
 
 
-pub fn create_mc_monitor(port: u16) -> Receiver<Option<bool>> {
+pub fn new(port: u16) -> Receiver<Option<bool>> {
     let (sender, receiver) = channel::<Option<bool>>(None);
     tokio::spawn(async move {
         let mut last_success = Instant::now();

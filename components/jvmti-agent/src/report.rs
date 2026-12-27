@@ -1,8 +1,8 @@
-use std::borrow::Cow;
 use crate::RUNTIME;
 use anyhow::bail;
 use lan_protocol::LanServer;
 use lock::LockState;
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::ptr;
 use std::time::Duration;
@@ -10,21 +10,23 @@ use std::time::Duration;
 pub fn try_fetch() -> anyhow::Result<Option<LanServer<'static>>> {
     let port = { RUNTIME.lock().port };
     if port == 0 {
-        return Ok(None)
+        return Ok(None);
     }
-    let mut body = ureq::post(&format!("http://localhost:{}/api/v1/jvmti/fetch", port))
-        .send_empty()?
+    let mut body = ureq::get(&format!("http://localhost:{}/api/v1/jvmti", port))
+        .call()?
         .into_body()
         .read_to_vec()?;
-    if body.len() <= 2 {
-        bail!("body is too short");
+    match body.len() {
+        0 => Ok(None),
+        1 | 2 => bail!("body is too short"),
+        len => {
+            let port = u16::from_be_bytes(body[len - 2..].try_into()?);
+            body.truncate(body.len() - 2);
+            let motd = String::from_utf8(body)?;
+
+            Ok(Some(LanServer::new(port, Cow::Owned(motd))))
+        }
     }
-
-    let port = u16::from_be_bytes(body[body.len() - 2..].try_into()?);
-    body.truncate(body.len() - 2);
-    let motd = String::from_utf8(body)?;
-
-    Ok(Some(LanServer::new(port, Cow::Owned(motd))))
 }
 
 pub fn try_report_ok(server: LanServer<'_>) -> anyhow::Result<()> {
@@ -32,7 +34,8 @@ pub fn try_report_ok(server: LanServer<'_>) -> anyhow::Result<()> {
     if port == 0 {
         bail!("not connected");
     }
-    ureq::post(&format!("http://localhost:{}/api/v1/jvmti/ok", port)).send(format!("{{\"motd\": {}, \"port\": {}}}", server.motd(), server.port()))?;
+    ureq::post(&format!("http://localhost:{}/api/v1/jvmti?instance={:016X}", port, ptr::from_ref(&RUNTIME).addr()))
+        .send(format!("{{\"motd\": {}, \"port\": {}}}", server.motd(), server.port()))?;
 
     Ok(())
 }
@@ -44,7 +47,8 @@ pub fn try_report_err(e: anyhow::Error) -> anyhow::Result<()> {
     if port == 0 {
         bail!("not connected");
     }
-    ureq::post(&format!("http://localhost:{}/api/v1/jvmti/error?instance={:016X}", port, ptr::from_ref(&RUNTIME) as usize)).send(format!("{:?}", e))?;
+    ureq::post(&format!("http://localhost:{}/api/v1/jvmti/error?instance={:016X}", port, ptr::from_ref(&RUNTIME).addr()))
+        .send(format!("{:?}", e))?;
 
     Ok(())
 }

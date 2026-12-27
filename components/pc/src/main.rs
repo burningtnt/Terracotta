@@ -1,8 +1,4 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
-#![cfg_attr(
-    all(target_os = "windows"),
-    feature(panic_update_hook, internal_output_capture)
-)]
 #![feature(
     panic_backtrace_config,
     const_trait_impl,
@@ -121,7 +117,7 @@ fn main_general(mode: ApplicationArgument) -> anyhow::Result<()> {
     };
     fs::create_dir_all(&base)?;
 
-    let lockfile = LockState::new(&base.join("terracotta.lock2"), TIMEOUT)?;
+    let lockfile = LockState::new(&base.join("terracotta.v2.lock"), TIMEOUT)?;
     match lockfile {
         LockState::Primary(larva) => server::execute(larva, mode),
         LockState::Secondary(secondary) => {

@@ -35,6 +35,9 @@ local-ip-address = "0"
 async-trait = "0"
 futures-util = "0"
 scopeguard = "1"
+tracing = "0"
+tracing-appender = "0"
+tracing-subscriber = "0"
 jvmti-bindings = "3.0.2"
 java-bytecode = { path = "D:/Projects/java-bytecode" } # TODO: Publish java-bytecode to GitHub
 ureq = "3"
@@ -44,6 +47,7 @@ parking_lot = "0"
 native-dialog = "0"
 open = "5"
 mid = "5.1.0"
+url = "2"
 
 windows-sys = "0"
 libc = "0"
@@ -53,9 +57,9 @@ winresource = "0"
 [profile.dev]
 opt-level = 1
 lto = "off"
-panic = "abort"
-debug = false
-strip = "debuginfo"
+panic = "unwind"
+debug = "line-tables-only"
+strip = "none"
 
 [profile.dev-slow]
 inherits = "dev"

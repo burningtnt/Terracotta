@@ -1,14 +1,17 @@
 use crate::ApplicationSetup;
+use crate::server::RuntimeContext;
 use anyhow::Context;
 use lock::PrimaryStateLarva;
 use rocket::config::Ident;
-use rocket::log::LogLevel;
-use rocket::{Build, Config, Rocket, Shutdown};
 use rocket::fairing::AdHoc;
+use rocket::http::Status;
+use rocket::log::LogLevel;
+use rocket::request::{FromRequest, Outcome};
+use rocket::{Build, Config, Request, Rocket, Shutdown};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::Receiver;
-use crate::server::RuntimeContext;
+use url::{Host, Url};
 
 mod legacy;
 mod v1;
@@ -23,6 +26,7 @@ pub fn server_main(lockfile: PrimaryStateLarva, mode: ApplicationSetup) -> anyho
     let rocket = Rocket::custom(Config {
         log_level: LogLevel::Critical,
         ident: Ident::try_new(format!("Terracotta/{} EasyTier/{}", env!("TERRACOTTA_VERSION"), RuntimeContext::ET_VERSION)).expect("SHOULD NOT BE HERE"),
+        cli_colors: false,
         ..Default::default()
     });
     let rocket = legacy::configure(rocket);
@@ -77,11 +81,33 @@ fn launch(runtime: &Runtime, rocket: Rocket<Build>) -> Receiver<Event> {
                     Err(e) => Event::Err(e.into())
                 }).await;
             }
-            _ = sender.closed() => {
-                let _ = sender.send(Event::Shutdown).await;
-            }
+            _ = sender.closed() => {}
         }
     });
 
     receiver
+}
+
+struct NonBrowser;
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for NonBrowser {
+    type Error = ();
+
+    async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        let Some(referrer) = request.headers().get_one("Referer") else { return Outcome::Success(NonBrowser) };
+        let Ok(url) = Url::parse(referrer) else { return Outcome::Forward(Status::Unauthorized) };
+        let is_local = match url.host() {
+            Some(Host::Domain(domain)) => domain == "localhost",
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        };
+
+        if is_local {
+            Outcome::Success(NonBrowser)
+        } else {
+            Outcome::Forward(Status::Unauthorized)
+        }
+    }
 }

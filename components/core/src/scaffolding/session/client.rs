@@ -187,7 +187,7 @@ impl ClientSession {
                                     "machine_id": machine_id,
                                     "name": name,
                                     "vendor": vendor
-                                })).unwrap();
+                                })).expect("Vec's io::Write implementation should never fail.");
                             }).await else {
                                 return raise(capture, ExceptionType::ScaffoldingInternalException).await;
                             };

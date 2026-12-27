@@ -40,8 +40,16 @@ impl Debug for AppState {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             AppState::Ide => write!(f, "AppState::Waiting"),
-            AppState::Host {room, .. } => write!(f, "AppState::Host {{ room: {:?} }}", room),
-            AppState::Guest {room, .. } => write!(f, "AppState::Guest {{ room: {:?} }}", room),
+            AppState::Host { room, session } => write!(f, "AppState::Host {{ room: {:?}, tier: {:?} }}", room, match session {
+                HostSession::Tier0(_) => "tier0",
+                HostSession::Tier1 => "tier1",
+                HostSession::Tier2(_) => "tier2",
+            }),
+            AppState::Guest { room, session } => write!(f, "AppState::Guest {{ room: {:?}, tier: {:?} }}", room, match session {
+                ClientSession::Tier0 => "tier0",
+                ClientSession::Tier1(_) => "tier1",
+                ClientSession::Tier2(_) => "tier2",
+            }),
             AppState::Exception { kind } => {
                 write!(f, "AppState::Exception {{ kind: {:?} }}", kind)
             }

@@ -1,17 +1,14 @@
-use crate::logger::Logger;
 use crate::server::mc::fakeserver::FakeServer;
-use crate::{ApplicationArgument, ApplicationSetup};
-use chrono::{Datelike, Timelike};
+use crate::server::mc::scanning;
+use crate::server::mc::servermonitor;
+use crate::{ApplicationArgument, ApplicationSetup, logger};
 use core::fmt::Arguments;
 use lock::PrimaryStateLarva;
-use rocket::tokio::sync::watch::Receiver;
 use std::cell::SyncUnsafeCell;
-use std::path::PathBuf;
 use terracotta::easytier::EasyTier;
 use terracotta::easytier::argument::Argument;
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
-use crate::server::mc::scanning::create_mc_server;
-use crate::server::mc::servermonitor::create_mc_monitor;
 
 mod mc;
 mod http;
@@ -20,15 +17,13 @@ static LOGGER: SyncUnsafeCell<Option<&'static RuntimeContext>> = SyncUnsafeCell:
 
 #[macro_export]
 macro_rules! logging {
-    ($prefix:expr, $($arg:tt)*) => {
-        $crate::server::RuntimeContext::get().logger.log($prefix, std::format_args!($($arg)*));
+    ($module:expr, $($arg:tt)*) => {
+        ::tracing::info!(target = $module, "{}", std::format_args!($($arg)*));
     };
 }
 
 pub struct RuntimeContext {
     setup: ApplicationSetup,
-    log_path: PathBuf,
-    logger: Logger,
 }
 
 impl RuntimeContext {
@@ -42,17 +37,16 @@ impl RuntimeContext {
 #[async_trait::async_trait]
 impl terracotta::Context for &RuntimeContext {
     fn log(&self, module: &str, msg: Arguments<'_>) {
-        self.logger.log(module, msg);
+        tracing::info!(module = module, "{}", msg);
     }
 
-    async fn scan_minecraft_servers(&self) -> Receiver<u16> {
-        // TODO: Refactor MinecrafScanner to tokio async style
+    async fn scan_minecraft_servers(&self) -> oneshot::Receiver<u16> {
         let mode = self.setup;
-        create_mc_server(Box::new(move |motd| motd != mode.motd))
+        scanning::new(move |motd| motd != mode.motd)
     }
 
-    async fn monitor_minecraft_server(&self, port: u16) -> Receiver<Option<bool>> {
-        create_mc_monitor(port)
+    async fn monitor_minecraft_server(&self, port: u16) -> watch::Receiver<Option<bool>> {
+        servermonitor::new(port)
     }
 
     async fn broadcast_lan_world(&self, port: u16) -> CancellationToken {
@@ -82,18 +76,10 @@ impl terracotta::Context for &RuntimeContext {
 }
 
 pub fn execute(lockfile: PrimaryStateLarva, mode: ApplicationArgument) -> anyhow::Result<()> {
+    logger::initialize()?;
+
     let mode = mode.resolve()?;
-
-    let now = chrono::Local::now();
-    let mut logging = std::env::current_dir()?;
-    logging.push("logs");
-    logging.push(format!(
-        "{:04}-{:02}-{:02}-{:02}-{:02}-{:02}.log",
-        now.year(), now.month(), now.day(),
-        now.hour(), now.minute(), now.second()
-    ));
-
-    let runtime: &_ = Box::leak(Box::new(RuntimeContext { setup: mode, logger: Logger::new(&logging)?, log_path: logging }));
+    let runtime: &_ = Box::leak(Box::new(RuntimeContext { setup: mode }));
     unsafe { LOGGER.get().write_volatile(Some(runtime)) };
     terracotta::init_context(runtime);
 

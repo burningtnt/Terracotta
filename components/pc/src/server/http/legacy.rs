@@ -1,14 +1,14 @@
 use crate::server::RuntimeContext;
-use core::str::FromStr;
 use rocket::serde::json::Json;
 use rocket::{get, http::Status, routes, Rocket, Build};
 use serde_json::{Value, json};
 use terracotta::controller::{AppState, ConnectionDifficulty, ExceptionType, Room};
 use terracotta::scaffolding::session::client::ClientSession;
 use terracotta::scaffolding::session::server::HostSession;
+use crate::server::http::NonBrowser;
 
 #[get("/")]
-async fn get_state() -> Json<Value> {
+async fn get_state(_guard: NonBrowser) -> Json<Value> {
     let state = AppState::acquire().await;
     let index = state.version();
 
@@ -17,7 +17,7 @@ async fn get_state() -> Json<Value> {
             json!({"state": "waiting", "index": index})
         }
 
-        AppState::Host { session: HostSession::Tier0, .. } => {
+        AppState::Host { session: HostSession::Tier0(_), .. } => {
             json!({"state": "host-scanning", "index": index})
         }
         AppState::Host { room, session: HostSession::Tier1 } => {
@@ -60,16 +60,16 @@ async fn get_state() -> Json<Value> {
 }
 
 #[get("/ide")]
-async fn set_state_ide() -> Status {
+async fn set_state_ide(_guard: NonBrowser) -> Status {
     AppState::acquire().await.set(AppState::Ide);
     Status::Ok
 }
 
 #[get("/scanning?<room>&<player>&<public_nodes>")]
-async fn set_state_scanning(room: Option<String>, player: Option<String>, public_nodes: Vec<String>) -> Status {
+async fn set_state_scanning(_guard: NonBrowser, room: Option<String>, player: Option<String>, public_nodes: Vec<String>) -> Status {
     let room = match room {
         Some(room) => {
-            let Ok(room) = Room::from_str(&room) else {
+            let Ok(room) = room.parse::<Room>() else {
                 return Status::BadRequest;
             };
             room
@@ -83,8 +83,8 @@ async fn set_state_scanning(room: Option<String>, player: Option<String>, public
 }
 
 #[get("/guesting?<room>&<player>&<public_nodes>")]
-async fn set_state_guesting(room: &str, player: Option<String>, public_nodes: Vec<String>) -> Status {
-    let Ok(room) = Room::from_str(&room) else {
+async fn set_state_guesting(_guard: NonBrowser, room: &str, player: Option<String>, public_nodes: Vec<String>) -> Status {
+    let Ok(room) = room.parse::<Room>() else {
         return Status::BadRequest;
     };
 
@@ -94,30 +94,18 @@ async fn set_state_guesting(room: &str, player: Option<String>, public_nodes: Ve
 }
 
 
-#[get("/log?<fetch>")]
-fn download_log(fetch: Option<bool>) -> Result<Vec<u8>, Status> {
-    let runtime = RuntimeContext::get();
-
-    let fetch = fetch.unwrap_or(false);
-    if cfg!(target_os = "macos") && !fetch {
-        Err(match open::that(&runtime.log_path) {
-            Ok(_) => Status::NoContent,
-            Err(_) => Status::InternalServerError
-        })
-    } else {
-        let mut buf = Vec::new();
-        let Ok(_) = runtime.logger.acquire_log(&mut buf) else { return Err(Status::InternalServerError) };
-        Ok(buf)
-    }
+#[get("/log")]
+fn download_log(_guard: NonBrowser) -> Status {
+    Status::InternalServerError
 }
 
 #[get("/panic")]
-fn panic() {
+fn panic(_guard: NonBrowser) {
     std::process::exit(0);
 }
 
 #[get("/meta")]
-fn get_meta() -> Json<Value> {
+fn get_meta(_guard: NonBrowser) -> Json<Value> {
     Json(json!({
         "version": env!("TERRACOTTA_VERSION"),
         "compile_timestamp": macros::compile_time!().to_string(),
@@ -138,7 +126,7 @@ fn get_meta() -> Json<Value> {
 }
 
 #[get("/.well-known/appspecific/com.chrome.devtools.json")]
-fn devtools() -> Status {
+fn devtools(_guard: NonBrowser) -> Status {
     Status::NotFound
 }
 

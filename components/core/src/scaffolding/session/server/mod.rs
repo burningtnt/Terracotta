@@ -6,16 +6,29 @@ use crate::ports::PortRequest;
 use crate::scaffolding::connect::server::ScaffoldingServer;
 use crate::scaffolding::profile::{Profile, ServerProfileStorage};
 use crate::scaffolding::session::default_arguments;
+use crate::scaffolding::session::server::protocols::Handler;
 use crate::{context, logging};
 use std::net::Ipv4Addr;
-use futures_util::FutureExt;
 use tokio::select;
-use crate::scaffolding::session::server::protocols::Handler;
+use tokio::sync::oneshot;
 
 pub enum HostSession {
-    Tier0,
+    Tier0(HostSessionTier0),
     Tier1,
     Tier2(HostSessionTier2),
+}
+
+pub struct HostSessionTier0 {
+    // TODO: Dirty implementation!
+    scanned_port: Option<oneshot::Sender<u16>>,
+}
+
+impl HostSessionTier0 {
+    pub fn set_port(&mut self, port: u16) {
+        if let Some(sender) = self.scanned_port.take() {
+            let _ = sender.send(port);
+        }
+    }
 }
 
 pub struct HostSessionTier2 {
@@ -31,7 +44,7 @@ impl HostSessionTier2 {
     pub fn profiles(&self) -> impl Iterator<Item=&'_ Profile> {
         self.profiles.profiles()
     }
-    
+
     pub fn profile_version(&self) -> u32 {
         self.profiles.version()
     }
@@ -46,28 +59,26 @@ impl HostSession {
         vendor: String,
         public_servers: Vec<String>,
     ) {
+        let (bypass_sender, bypass_receiver) = oneshot::channel();
+
         let Some(container) = capture.try_capture().await else { return };
         container.set(AppState::Host {
             room: room.clone(),
-            session: HostSession::Tier0,
+            session: HostSession::Tier0(HostSessionTier0 { scanned_port: Some(bypass_sender) }),
         });
 
         tokio::spawn(async move {
-            let mc_port = {
-                let mut receiver = context!().scan_minecraft_servers().await;
-
-                if !receiver.changed().await.is_ok() {
-                    return;
-                }
-
-                *receiver.borrow_and_update()
+            let mc_port = select! {
+                Ok(mc_port) = bypass_receiver => mc_port,
+                Ok(mc_port) = context!().scan_minecraft_servers().await => mc_port,
+                else => return,
             };
 
             let mut watchdog = context!().monitor_minecraft_server(mc_port).await;
             select! {
                 _ = Self::server_daemon(capture.clone(), room, machine_id, name, vendor, public_servers, mc_port) => {},
                 _ = capture.cancel_token_owned() => {},
-                _ = FutureExt::map(watchdog.wait_for(|v| matches!(v, Some(false))), |_| ()) => {
+                _ = futures_util::FutureExt::map(watchdog.wait_for(|v| matches!(v, Some(false))), |_| ()) => {
                     if let Some(container) = capture.try_capture().await {
                         container.set(AppState::Exception { kind: ExceptionType::MinecraftServerClosed });
                     }
@@ -122,7 +133,7 @@ impl HostSession {
         args.push(Argument::UdpWhitelist(mc_port));
         let Ok(easytier) = context!().invoke_easytier(&args).await else {
             if let Some(container) = capture.try_capture().await {
-                container.set(AppState::Exception { kind: ExceptionType::EasyTierCrashed { is_host: true} });
+                container.set(AppState::Exception { kind: ExceptionType::EasyTierCrashed { is_host: true } });
             }
             return;
         };
@@ -138,7 +149,7 @@ impl HostSession {
 
         easytier.stopped().await;
         if let Some(container) = capture.try_capture().await {
-            container.set(AppState::Exception { kind: ExceptionType::EasyTierCrashed { is_host: true} });
+            container.set(AppState::Exception { kind: ExceptionType::EasyTierCrashed { is_host: true } });
         }
     }
 }

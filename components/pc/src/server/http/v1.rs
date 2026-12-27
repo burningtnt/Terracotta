@@ -8,13 +8,14 @@ use serde_json::Value;
 use terracotta::controller::{AppState, ConnectionDifficulty, ExceptionType, Room};
 use terracotta::scaffolding::session::client::ClientSession;
 use terracotta::scaffolding::session::server::HostSession;
+use crate::server::http::NonBrowser;
 
 pub fn configure(rocket: Rocket<Build>) -> Rocket<Build> {
-    rocket.mount("/api/v1", routes![state, join, host, reset])
+    rocket.mount("/api/v1", routes![state, join, host, reset, jvmti_ok])
 }
 
 #[get("/")]
-async fn state() -> Json<Value> {
+async fn state(_guard: NonBrowser) -> Json<Value> {
     let state = AppState::acquire().await;
     let revision = state.version();
 
@@ -34,7 +35,7 @@ async fn state() -> Json<Value> {
     Json(match &*state {
         AppState::Ide => response!(revision, "ide"),
 
-        AppState::Host { room, session: HostSession::Tier0 } => response!(revision, "tier0", "room": room.code),
+        AppState::Host { room, session: HostSession::Tier0(_) } => response!(revision, "tier0", "room": room.code),
         AppState::Host { room, session: HostSession::Tier1 } => response!(revision, "tier1", "room": room.code),
         AppState::Host { room, session: HostSession::Tier2(tier2) } => response!(
             revision, "tier2",
@@ -42,7 +43,6 @@ async fn state() -> Json<Value> {
             "profile_version": tier2.profile_version(),
             "profiles": tier2.profiles().collect::<Vec<_>>()
         ),
-
         AppState::Guest { room, session: ClientSession::Tier0 } => response!(revision, "guest-tier0", "room": room.code),
         AppState::Guest { room, session: ClientSession::Tier1(tier1) } => response!(
             revision, "guest-tier1",
@@ -87,11 +87,16 @@ struct RoomSettings<'r> {
 }
 
 #[post("/commands/join", data = "<settings>")]
-async fn join(context: &State<ApplicationSetup>, settings: Json<RoomSettings<'_>>) -> Status {
-    let Ok(room) = settings.room.map(Room::from_str).transpose() else { return Status::BadRequest };
+async fn join(_guard: NonBrowser, context: &State<ApplicationSetup>, settings: Json<RoomSettings<'_>>) -> Status {
+    let (conflict, capture) = AppState::capture_with(
+        |container| !matches!(&**container, AppState::Ide)
+    ).await;
+    if conflict { return Status::Conflict; }
+
+    let Some(Ok(room)) = settings.room.map(Room::from_str) else { return Status::BadRequest };
     ClientSession::connect(
-        AppState::capture().await,
-        room.unwrap_or_else(Room::random),
+        capture,
+        room,
         context.machine_id.to_string(),
         settings.player_name.unwrap_or("Anonymous Player").to_string(),
         context.vendor.to_string(),
@@ -104,10 +109,15 @@ async fn join(context: &State<ApplicationSetup>, settings: Json<RoomSettings<'_>
 }
 
 #[post("/commands/host", data = "<settings>")]
-async fn host(context: &State<ApplicationSetup>, settings: Json<RoomSettings<'_>>) -> Status {
+async fn host(_guard: NonBrowser, context: &State<ApplicationSetup>, settings: Json<RoomSettings<'_>>) -> Status {
+    let (conflict, capture) = AppState::capture_with(
+        |container| !matches!(&**container, AppState::Ide)
+    ).await;
+    if conflict { return Status::Conflict; }
+
     let Ok(room) = settings.room.map(Room::from_str).transpose() else { return Status::BadRequest };
     HostSession::begin(
-        AppState::capture().await,
+        capture,
         room.unwrap_or_else(Room::random),
         context.machine_id.to_string(),
         settings.player_name.unwrap_or("Anonymous Player").to_string(), // TODO: I18N for Anonymous Player
@@ -121,7 +131,33 @@ async fn host(context: &State<ApplicationSetup>, settings: Json<RoomSettings<'_>
 }
 
 #[post("/commands/reset")]
-async fn reset() -> Status {
+async fn reset(_guard: NonBrowser) -> Status {
     AppState::acquire().await.set(AppState::Ide);
     Status::NoContent
+}
+
+#[get("/jvmti")]
+async fn jvmti_fetch(_guard: NonBrowser, context: &State<ApplicationSetup>) -> Vec<u8> {
+    if let AppState::Guest { session: ClientSession::Tier2(tier2), .. } = &*AppState::acquire().await {
+        let mut body = Vec::with_capacity(context.motd.len() + 2);
+        body.extend_from_slice(context.motd.as_bytes());
+        body.extend_from_slice(&tier2.port().to_be_bytes());
+        return body;
+    }
+    Vec::new()
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "rocket::serde")]
+struct JvmtiOkPayload {
+    port: u16,
+}
+
+#[post("/jvmti", data = "<payload>")]
+async fn jvmti_ok(_guard: NonBrowser, payload: Json<JvmtiOkPayload>) -> Status {
+    let AppState::Host { session: HostSession::Tier0(tier0), .. } = &mut *AppState::acquire().await else {
+        return Status::Conflict;
+    };
+    tier0.set_port(payload.port);
+    Status::Ok
 }

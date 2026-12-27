@@ -40,6 +40,16 @@ impl AppState {
         }
     }
 
+    #[track_caller]
+    pub async fn capture_with<R, F>(f: F) -> (R, AppStateCapture)
+    where
+        F: Send + Sync + FnOnce(&mut AppStateContainer) -> R,
+    {
+        let mut container = Self::acquire().await;
+        (f(&mut container), container.into_capture())
+    }
+
+    #[track_caller]
     pub async fn capture() -> AppStateCapture {
         Self::acquire().await.into_capture()
     }
@@ -49,10 +59,11 @@ impl ! Send for AppStateContainer {}
 impl ! Sync for AppStateContainer {}
 
 impl AppStateContainer {
-    pub fn into_slow(mut self) -> AppStateContainer {
-        self.measure = None;
-        self
-    }
+    // TODO: Completely remove slow captures.
+    // pub fn into_slow(mut self) -> AppStateContainer {
+    //     self.measure = None;
+    //     self
+    // }
 
     pub fn set(mut self, state: AppState) -> AppStateCapture {
         self.state.value = state;
@@ -103,7 +114,7 @@ impl AppStateContainer {
         self.state.index
     }
 
-    fn into_capture(self) -> AppStateCapture {
+    pub fn into_capture(self) -> AppStateCapture {
         AppStateCapture { fork: self.state.fork.clone() }
     }
 }
@@ -153,11 +164,11 @@ impl AppStateCapture {
             None
         }
     }
-
-    #[track_caller]
-    pub async fn try_capture_slow(&self) -> Option<AppStateContainer> {
-        self.try_capture().await.map(|container| container.into_slow())
-    }
+    //
+    // #[track_caller]
+    // pub async fn try_capture_slow(&self) -> Option<AppStateContainer> {
+    //     self.try_capture().await.map(|container| container.into_slow())
+    // }
 
     pub fn cancel_token(&self) -> impl Future<Output=()> {
         self.fork.notified()

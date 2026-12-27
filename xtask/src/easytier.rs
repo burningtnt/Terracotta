@@ -1,4 +1,4 @@
-use crate::{ROOT, TARGET, fatal, progress};
+use crate::{fatal, join, progress, ROOT, TARGET};
 use indicatif::MultiProgress;
 use std::env::{VarError, temp_dir, var};
 use std::fs::{File, OpenOptions};
@@ -158,7 +158,7 @@ impl EasyTierFiles {
     }
 
     fn make_url(&self) -> String {
-        let path = Path::new(ROOT).join("Cargo.toml");
+        let path = join!(ROOT, "Cargo.toml");
         let content = fs::read_to_string(&path)
             .unwrap_or_else(|e| fatal!("Cannot read Cargo.toml at {}: {}", path.display(), e));
 

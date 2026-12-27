@@ -6,11 +6,13 @@ use std::mem::MaybeUninit;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 use std::thread;
 use std::time::Duration;
-use tokio::sync::watch::{Receiver, Sender, channel};
+use tokio::sync::oneshot::{Receiver, Sender, channel};
 
-pub fn create_mc_server(motd_filter: Box<dyn Fn(&str) -> bool + Send>) -> Receiver<u16> {
-    let (tx, rx) = channel::<u16>(16);
-
+pub fn new<F>(motd_filter: F) -> Receiver<u16>
+where
+    F: Fn(&str) -> bool + Send + 'static,
+{
+    let (tx, rx) = channel::<u16>();
     thread::spawn(move || run(tx, &motd_filter));
     rx
 }
@@ -56,9 +58,8 @@ fn run(output: Sender<u16>, motd_filter: &dyn Fn(&str) -> bool) {
             if let Ok((length, _)) = socket.recv_from(&mut buf) {
                 let data = String::from_utf8_lossy(unsafe { buf[..length].assume_init_ref() });
                 if let Some((port, motd)) = parse_incoming(&data) && motd_filter(&motd) {
-                    if output.send(port).is_err() {
-                        return;
-                    }
+                    let _ = output.send(port);
+                    return;
                 }
             }
         }
@@ -68,7 +69,7 @@ fn run(output: Sender<u16>, motd_filter: &dyn Fn(&str) -> bool) {
 fn parse_incoming(data: &str) -> Option<(u16, &str)> {
     fn make_slice<'a>(from: &'a str, begin: &str, end: &str) -> Option<&'a str> {
         let begin = from.find(begin)? + begin.len();
-        let end = from[begin..].find(end)?;
+        let end = begin + from[begin..].find(end)?;
         Some(&from[begin..end])
     }
 

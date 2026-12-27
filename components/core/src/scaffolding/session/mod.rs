@@ -8,8 +8,14 @@ pub mod server;
 fn default_arguments<T: IntoIterator<Item=String>>(room: &Room, public_servers: T) -> Vec<Argument> {
     let mut arguments: Vec<Argument> = Vec::with_capacity(32);
 
-    for replay in public_servers {
-        arguments.push(Argument::PublicServer(replay));
+    for relay in [
+        "https://etnode.zkitefly.eu.org/node1",
+        "https://etnode.zkitefly.eu.org/node2",
+    ] {
+        arguments.push(Argument::PublicServer(relay.to_string()));
+    }
+    for relay in public_servers {
+        arguments.push(Argument::PublicServer(relay));
     }
     arguments.extend_from_slice(&[
         Argument::NetworkName(room.network_name.clone()),

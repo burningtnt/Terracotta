@@ -7,8 +7,10 @@ fn main() {
     path.pop();
     path.pop();
     path.push("Cargo.toml");
-    let input = fs::read_to_string(path).unwrap().parse::<toml::Table>().unwrap();
-    let version = input["workspace"]["dependencies"]["easytier"]["tag"].as_str().unwrap();
+    let input = fs::read_to_string(path).expect("Cannot read Cargo.toml file.")
+        .parse::<toml::Table>().expect("Cargo.toml must be a valid toml file.");
+    let version = input["workspace"]["dependencies"]["easytier"]["tag"]
+        .as_str().expect("Cannot read $.workspace.dependencies.easytier.tag");
     println!("cargo::rustc-env=TERRACOTTA_ET_VERSION={}", version);
 }
 

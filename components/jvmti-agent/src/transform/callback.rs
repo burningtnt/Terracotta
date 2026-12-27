@@ -6,7 +6,7 @@ use std::ptr;
 use crate::report::try_fetch;
 
 pub fn callback_class_name() -> String {
-    format!("net/burningtnt/terracotta/JVMTICallbacks_{:016X}", ptr::from_ref(&RUNTIME) as usize)
+    format!("net/burningtnt/terracotta/JVMTICallbacks_{:016X}", ptr::from_ref(&RUNTIME).addr())
 }
 
 pub fn callback_class_body() -> &'static [u8] {

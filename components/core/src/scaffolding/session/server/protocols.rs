@@ -7,6 +7,7 @@ use serde::Serializer as _;
 use serde::ser::SerializeSeq;
 use serde_json::{Serializer, Value};
 use std::io;
+use crate::logging;
 
 macro_rules! rules {
     (
@@ -77,7 +78,9 @@ impl Handler {
                     anyhow::bail!("The server is down!");
                 };
 
-                let _ = tier2.profiles.update(ProfileSnapshot { machine_id, name, vendor })?;
+                if tier2.profiles.update(ProfileSnapshot { machine_id, name, vendor })? {
+                    logging!("ScaffoldingHost", "Player profile updated: {:?}", tier2.profiles.profiles().collect::<Vec<_>>());
+                }
             },
             c:player_profiles_list => {
                 let capture = capture.try_capture().await;

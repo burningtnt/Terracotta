@@ -2,7 +2,8 @@ use anyhow::bail;
 use std::thread;
 use tracing::Level;
 use tracing_appender::rolling::Rotation;
-use tracing_subscriber::{EnvFilter, Layer};
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::Layer;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -36,7 +37,7 @@ pub fn initialize() -> anyhow::Result<()> {
             .with_writer(std::io::stdout
                 .with_max_level(Level::INFO)
             )
-            .with_filter(filter.clone())
+            // .with_filter(filter.clone())
         )
         .with(tracing_subscriber::fmt::layer()
             .with_ansi(false)

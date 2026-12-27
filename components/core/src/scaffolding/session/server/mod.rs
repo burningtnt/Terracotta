@@ -113,7 +113,7 @@ impl HostSession {
             }
         };
 
-        let scaffolding_port = match ScaffoldingServer::open(Handler::new(capture.clone()), scaffolding_port) {
+        let scaffolding = match ScaffoldingServer::open(Handler::new(capture.clone()), scaffolding_port) {
             Ok(server) => server,
             Err(e) => {
                 logging!("ScaffoldingHost", "Cannot launch scaffolding server: {:?}", e);
@@ -126,12 +126,14 @@ impl HostSession {
         };
 
         let mut args = default_arguments(&room, public_servers);
-        args.push(Argument::HostName(format!("scaffolding-mc-server-{}", scaffolding_port.port())));
+        args.push(Argument::HostName(format!("scaffolding-mc-server-{}", scaffolding.port())));
         args.push(Argument::IPv4(Ipv4Addr::new(10, 144, 144, 1)));
-        args.push(Argument::TcpWhitelist(scaffolding_port.port()));
+        args.push(Argument::TcpWhitelist(scaffolding.port()));
         args.push(Argument::TcpWhitelist(mc_port));
         args.push(Argument::UdpWhitelist(mc_port));
-        let Ok(easytier) = context!().invoke_easytier(&args).await else {
+
+        let Ok(easytier) = context!().invoke_easytier(&args).await
+            .inspect_err(|err| logging!("ScaffoldingHost", "Cannot launch easytier: {:?}", err)) else {
             if let Some(container) = capture.try_capture().await {
                 container.set(AppState::Exception { kind: ExceptionType::EasyTierCrashed { is_host: true } });
             }
@@ -148,6 +150,7 @@ impl HostSession {
         });
 
         easytier.stopped().await;
+        drop(scaffolding);
         if let Some(container) = capture.try_capture().await {
             container.set(AppState::Exception { kind: ExceptionType::EasyTierCrashed { is_host: true } });
         }

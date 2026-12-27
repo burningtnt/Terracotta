@@ -11,7 +11,7 @@ use terracotta::scaffolding::session::server::HostSession;
 use crate::server::http::NonBrowser;
 
 pub fn configure(rocket: Rocket<Build>) -> Rocket<Build> {
-    rocket.mount("/api/v1", routes![state, join, host, reset, jvmti_ok])
+    rocket.mount("/api/v1", routes![state, join, host, reset, jvmti_fetch, jvmti_ok])
 }
 
 #[get("/")]

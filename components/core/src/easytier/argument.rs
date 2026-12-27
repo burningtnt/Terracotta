@@ -22,7 +22,7 @@ impl Proto {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Argument {
     NoTun,
     Compression(String),

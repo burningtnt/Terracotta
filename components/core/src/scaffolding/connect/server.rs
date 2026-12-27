@@ -1,11 +1,13 @@
 use crate::scaffolding::connect::TIMEOUT;
 use crate::scaffolding::session::server::protocols::Handler;
+use crate::logging;
 use anyhow::{Context, bail};
 use socket2::{Domain, SockAddr, Socket, Type};
 use std::io;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::sync::Arc;
+use rand::TryRng;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_util::sync::CancellationToken;
@@ -51,7 +53,13 @@ impl ScaffoldingServer {
                     incoming = listener.accept() => {
                         if let Ok((mut stream, _)) = incoming {
                             let handlers = handlers.clone();
-                            tokio::spawn(async move { handle_connection(&mut stream, handlers.as_ref()).await });
+                            tokio::spawn(async move {
+                                let Ok(connection_id) = rand::rng().try_next_u32();
+                                logging!("ScaffoldingServer", "Connection {:08X} accepted", connection_id);
+                                if let Err(e) = handle_connection(&mut stream, handlers.as_ref()).await {
+                                    logging!("ScaffoldingServer", "Connection {:08X} lost: {:?}", connection_id, e);
+                                }
+                            });
                         }
                     }
                 }

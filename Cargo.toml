@@ -9,7 +9,7 @@ members = ["xtask", "components/macros", "components/core", "components/pc", "co
 
 [package.metadata.terracotta.easytier]
 repository = "EasyTier/Easytier"
-version = "v2.6.4"
+version = "v2.7.2"
 
 [workspace.dependencies]
 macros = { path = "components/macros" }
@@ -23,7 +23,10 @@ lan-protocol = { path = "components/lan-protocol" }
 anyhow = "1"
 chrono = "0"
 cidr = "0"
-easytier = { git = "https://github.com/burningtnt/EasyTier.git", tag = "v2.6.4-terracotta.1", default-features = false, features = ["websocket", "smoltcp", "kcp", "faketcp", "zstd"] }
+#easytier = { git = "https://github.com/EasyTier/EasyTier.git", tag = "v2.7.2", default-features = false, features = ["websocket", "smoltcp", "kcp", "faketcp", "zstd", "management-rpc"] }
+#easytier-core = { git = "https://github.com/EasyTier/EasyTier.git", tag = "v2.7.2", default-features = false}
+easytier = { git = "https://github.com/burningtnt/EasyTier.git", branch = "2.7.2-patches" }
+easytier-core = { git = "https://github.com/burningtnt/EasyTier.git", branch = "2.7.2-patches"}
 rand = "0"
 serde = "1"
 serde_json = "1"

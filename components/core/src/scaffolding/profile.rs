@@ -1,12 +1,18 @@
 use serde::{Deserialize, Serialize};
-use std::iter;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum ProfileKind {
-    Local,
     Host,
     Guest,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TypedProfile<P = Profile> {
+    #[serde(flatten)]
+    pub profile: P,
+    pub kind: ProfileKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -14,7 +20,6 @@ pub struct Profile {
     machine_id: String,
     name: String,
     vendor: String,
-    kind: ProfileKind,
 }
 
 pub struct ProfileSnapshot<'a> {
@@ -24,6 +29,10 @@ pub struct ProfileSnapshot<'a> {
 }
 
 impl Profile {
+    pub fn new(machine_id: String, name: String, vendor: String) -> Self {
+        Self { machine_id, name, vendor }
+    }
+
     pub fn update(&mut self, snapshot: &ProfileSnapshot) -> bool {
         fn update(target: &mut String, value: &str) -> bool {
             if target != value {
@@ -51,10 +60,6 @@ impl Profile {
     pub fn vendor(&self) -> &str {
         &self.vendor
     }
-    
-    pub fn kind(&self) -> ProfileKind {
-        self.kind
-    }
 }
 
 pub struct ServerProfileStorage {
@@ -71,12 +76,7 @@ struct TimedProfileRecord {
 impl ServerProfileStorage {
     pub fn new(machine_id: String, name: String, vendor: String) -> ServerProfileStorage {
         ServerProfileStorage {
-            host: Profile {
-                machine_id,
-                name,
-                vendor,
-                kind: ProfileKind::Host,
-            },
+            host: Profile { machine_id, name, vendor },
             guests: Vec::with_capacity(4),
             version: 0,
         }
@@ -86,9 +86,6 @@ impl ServerProfileStorage {
         if incoming.machine_id == self.host.machine_id {
             anyhow::bail!("Incoming profile's machine_id conflicts with current host!")
         }
-
-        let now = Instant::now();
-        self.guests.retain(|profile| now.checked_duration_since(profile.timestamp).is_none_or(|d| d.as_secs() < 10));
 
         let changed = match self.guests.iter().position(|profile| profile.profile.machine_id == incoming.machine_id) {
             Some(i) => {
@@ -101,7 +98,6 @@ impl ServerProfileStorage {
                         machine_id: incoming.machine_id.to_string(),
                         name: incoming.name.to_string(),
                         vendor: incoming.vendor.to_string(),
-                        kind: ProfileKind::Guest,
                     },
                     timestamp: Instant::now(),
                 });
@@ -116,8 +112,23 @@ impl ServerProfileStorage {
         Ok(changed)
     }
 
-    pub fn profiles(&self) -> impl Iterator<Item=&'_ Profile> {
-        iter::once(&self.host).chain(self.guests.iter().map(|r| &r.profile))
+    pub(crate) fn expire_guests(&mut self) {
+        let count = self.guests.len();
+        self.guests.retain(|record| record.timestamp.elapsed().as_secs() < 10);
+        if self.guests.len() != count {
+            self.version += 1;
+        }
+    }
+
+    pub fn local_profile(&self) -> &Profile {
+        &self.host
+    }
+
+    pub fn remote_profiles(&self) -> impl Iterator<Item=TypedProfile<&Profile>> {
+        self.guests.iter().map(|record| TypedProfile {
+            profile: &record.profile,
+            kind: ProfileKind::Guest,
+        })
     }
     
     pub fn version(&self) -> u32 {
@@ -127,73 +138,33 @@ impl ServerProfileStorage {
 
 pub struct ClientProfileStorage {
     local: Profile,
-    remotes: Vec<Profile>,
+    host: Profile,
+    guests: Vec<Profile>,
     version: u32,
 }
 
 impl ClientProfileStorage {
-    pub fn new(machine_id: String, name: String, vendor: String) -> ClientProfileStorage {
-        ClientProfileStorage {
-            local: Profile {
-                machine_id,
-                name,
-                vendor,
-                kind: ProfileKind::Local,
-            },
-            remotes: Vec::with_capacity(4),
-            version: 0,
-        }
+    pub fn new(host: Profile, guests: Vec<Profile>, local: Profile) -> Self {
+        Self { local, host, guests, version: 1 }
     }
 
-    pub fn set(&mut self, profiles: &[Profile]) -> anyhow::Result<bool> {
-        let mut mismatch = true;
-
-        let local = profiles.iter().position(|p| p.machine_id == self.local.machine_id);
-        if self.remotes.len() == profiles.len() - usize::from(local.is_some()) {
-            'check_matched: {
-                match local {
-                    Some(local) => {
-                        for i in 0..local {
-                            if self.remotes[i] != profiles[i] {
-                                break 'check_matched;
-                            }
-                        }
-                        for i in (local + 1)..profiles.len() {
-                            if self.remotes[i - 1] != profiles[i] {
-                                break 'check_matched;
-                            }
-                        }
-                    }
-                    None => {
-                        for i in 0..profiles.len() {
-                            if self.remotes[i] != profiles[i] {
-                                break 'check_matched;
-                            }
-                        }
-                    }
-                }
-
-                mismatch = false;
-            }
-        }
-
-        if mismatch {
-            self.remotes.clear();
-            match local {
-                Some(local) => {
-                    self.remotes.extend_from_slice(&profiles[0..local]);
-                    self.remotes.extend_from_slice(&profiles[(local + 1)..]);
-                }
-                None => self.remotes.extend_from_slice(profiles)
-            }
-
+    pub fn set(&mut self, guests: Vec<Profile>) {
+        if self.guests != guests {
+            self.guests = guests;
             self.version += 1;
         }
-        Ok(mismatch)
     }
 
-    pub fn profiles(&self) -> impl Iterator<Item=&'_ Profile> {
-        iter::once(&self.local).chain(self.remotes.iter())
+    pub fn local_profile(&self) -> &Profile {
+        &self.local
+    }
+
+    pub fn host_profile(&self) -> &Profile {
+        &self.host
+    }
+
+    pub fn guest_profiles(&self) -> &[Profile] {
+        &self.guests
     }
 
     pub fn version(&self) -> u32 {

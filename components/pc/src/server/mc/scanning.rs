@@ -24,7 +24,7 @@ fn run(output: Sender<u16>, motd_filter: &dyn Fn(&str) -> bool) {
             IpAddr::V4(ip) => {
                 let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
                 socket.set_reuse_address(true)?;
-                socket.bind(&SockAddr::from(SocketAddrV4::new(ip.clone(), 4445)))?;
+                socket.bind(&SockAddr::from(SocketAddrV4::new(ip, 4445)))?;
                 socket.join_multicast_v4(
                     &Ipv4Addr::new(224, 0, 2, 60),
                     &Ipv4Addr::UNSPECIFIED,
@@ -37,7 +37,7 @@ fn run(output: Sender<u16>, motd_filter: &dyn Fn(&str) -> bool) {
                 let socket = Socket::new(Domain::IPV6, Type::DGRAM, None)?;
                 socket.set_only_v6(true)?;
                 socket.set_reuse_address(true)?;
-                socket.bind(&SockAddr::from(SocketAddrV6::new(ip.clone(), 4445, 0, 0)))?;
+                socket.bind(&SockAddr::from(SocketAddrV6::new(ip, 4445, 0, 0)))?;
                 socket.join_multicast_v6(&Ipv6Addr::new(0xff75, 0x0230, 0, 0, 0, 0, 0, 0x0060), 0)?;
                 socket.set_read_timeout(Some(Duration::from_millis(500)))?;
                 socket.set_nonblocking(true)?;

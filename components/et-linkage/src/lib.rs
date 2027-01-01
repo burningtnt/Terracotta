@@ -1,19 +1,18 @@
 #![feature(async_fn_traits)]
 
+use std::iter::once;
 use easytier::common::config::TomlConfig;
 use easytier::common::global_ctx::GlobalCtxEvent;
-use easytier::instance::factory::{NativeCoreInstance, NativeInstanceFactory, subscribe_native_instance_event};
+use easytier::instance::factory::{NativeCoreInstance, subscribe_native_instance_event};
 use easytier::proto::api::config::{ConfigPatchAction, InstanceConfigPatch, PortForwardPatch};
 use easytier::proto::common::{PortForwardConfigPb, SocketType};
-use easytier_core::peers::peer_center::instance::PeerCenterPeerManagerTrait;
-use easytier_core::process_runtime::CoreProcessRuntime;
+use easytier::rpc_service::ApiRpcServer;
 use std::mem::ManuallyDrop;
 use std::net::Ipv4Addr;
 use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::Arc;
-use easytier::rpc_service::ApiRpcServer;
-use easytier_core::management::InstanceManager;
+use easytier::instance::factory;
 use terracotta::easytier::argument::{Argument, PortForward, Proto};
 use terracotta::easytier::{EasyTier, EasyTierMember, NatType};
 use terracotta::logging;
@@ -48,11 +47,7 @@ pub async fn invoke_easytier(
         .enable_all()
         .build()?);
 
-    let mut factory = NativeInstanceFactory::new(CoreProcessRuntime::new());
-    factory.compact_runtime = true;
-    factory.runtime_handle = Some(runtime.handle().clone());
-
-    let manager = InstanceManager::new(factory, Some(runtime.handle().clone()));
+    let manager = factory::native_instance_manager_with_runtime(runtime.handle().clone());
     let instance = manager.create(TomlConfig::new_from_str(&configuration)?, ())?;
 
     {
@@ -87,7 +82,10 @@ pub async fn invoke_easytier(
                 Ok(GlobalCtxEvent::PeerConnAdded(conn_info)) => logging!("EasyTier", "[{:08X}] new peer connection added", conn_info.peer_id),
                 Ok(GlobalCtxEvent::PeerConnRemoved(conn_info)) => logging!("EasyTier", "[{:08X}] new peer connection lost", conn_info.peer_id),
                 Ok(_) => {}
-                Err(RecvError::Closed) => logging!("Easytier", "Instance closed peacefully"),
+                Err(RecvError::Closed) => {
+                    logging!("Easytier", "Instance closed peacefully");
+                    return;
+                }
                 Err(RecvError::Lagged(_)) => {}
             }
         }
@@ -224,18 +222,27 @@ impl EasyTier for EasyTierInstance {
             })
         }
 
-        self.execute(async |instance| {
-            let my_peer_id = instance.peer_manager().my_peer_id();
+        self.execute(async |instance|
             instance.route_snapshots().await
                 .into_iter()
                 .map(|route| EasyTierMember {
                     hostname: route.hostname,
                     address: parse_address(route.ipv4_addr),
                     nat: parse_stun_info(route.stun_info),
-                    is_local: route.peer_id == my_peer_id,
+                    is_local: false,
                 })
+                .chain(
+                    once(instance.node_snapshot().await)
+                        .into_iter()
+                        .map(|node| EasyTierMember {
+                            hostname: node.hostname,
+                            address: node.ipv4_addr.map(|addr| addr.address()),
+                            nat: parse_stun_info(Some(node.stun_info)),
+                            is_local: true,
+                        })
+                )
                 .collect::<Vec<_>>()
-        }).await
+        ).await
     }
 
     async fn add_port_forward(&self, forwards: &[PortForward]) -> anyhow::Result<()> {

@@ -45,16 +45,18 @@ pub fn on_initialize(context: &AgentLoadContext<'_>) -> anyhow::Result<()> {
         env.set_default_agent_callbacks().context("set_default_agent_callbacks")?;
 
         let callback_class_name = callback_class_name();
+        let callback_body = callback_class_body(&callback_class_name).context("Cannot rename Multicasts.class")?;
+        // SAFETY: A null loader selects the bootstrap loader and the bytes match the requested name.
         let jclass_callback = unsafe {
-            jni.define_class(&callback_class_name, ptr::null_mut(), callback_class_body())
-                .context("add_system_class_loader")?
+            jni.define_class(&callback_class_name, ptr::null_mut(), &callback_body)
+                .context("define_class")?
         };
         unsafe {
             jni.register_natives(jclass_callback, &callback_class_natives()).context("register_natives")?
         };
 
-        let jclass_datagram_channel_impl = jni.find_class_cstr(DATAGRAM_SOCKET_ADAPTER).context("find_class_cstr")?;
-        unsafe { env.retransform_classes(&[jclass_datagram_channel_impl]).context("retransform_classes")? };
+        let jclass_datagram_socket_adapter = jni.find_class_cstr(DATAGRAM_SOCKET_ADAPTER).context("find_class_cstr")?;
+        unsafe { env.retransform_classes(&[jclass_datagram_socket_adapter]).context("retransform_classes")? };
 
         Ok(())
     })?;

@@ -1,7 +1,7 @@
 use crate::logging;
 use crate::scaffolding::connect::{PacketResponse, TIMEOUT};
 use socket2::{Domain, SockAddr, Socket, Type};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::{io, thread};
 use tokio::sync::{mpsc, oneshot};
@@ -39,7 +39,7 @@ impl ScaffoldingClient {
         thread::spawn(move || {
             let handle_packet =
                 &mut move |mut data: Vec<u8>| -> io::Result<PacketResponse> {
-                    socket.write_all(data.as_ref())?;
+                    socket.write_all(&data)?;
                     socket.flush()?;
 
                     let mut buf = [0u8; 5];
@@ -47,29 +47,25 @@ impl ScaffoldingClient {
                     let status = buf[0];
                     let body_size = u32::from_be_bytes([buf[1], buf[2], buf[3], buf[4]]) as usize;
 
-                    if body_size > data.capacity() {
-                        data.reserve_exact(body_size - data.len());
-                    }
-                    unsafe {
-                        // SAFETY: We've already allocated enough memories.
-                        data.set_len(data.capacity());
-                        socket.read_exact(&mut data)?;
-                    }
+                    data.resize(body_size, 0);
+                    socket.read_exact(&mut data)?;
 
                     Ok(PacketResponse::new(status, data))
                 };
 
             while let Some(packet) = receiver.blocking_recv() {
                 let PacketPromise { data, sender } = packet;
-                match handle_packet(data) {
-                    Ok(response) => {
-                        let _ = sender.send(response);
-                    }
-                    Err(e) => {
-                        logging!("ScaffoldingClient", "Session is closed: {:?}", e);
-                        return;
-                    }
+                if sender.is_closed() {
+                    continue;
                 }
+                let _ = sender.send(match handle_packet(data) {
+                    Ok(response) => response,
+                    Err(e) if matches!(
+                        e.kind(),
+                        ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::NotConnected
+                    ) => PacketResponse::DisconnectedPeacefully,
+                    Err(e) => PacketResponse::ConnectionLost(e)
+                });
             }
         });
 
@@ -86,17 +82,21 @@ impl ScaffoldingClient {
         self.send_inner(kind, encoder, sender).await;
 
         match receiver.await {
-            Ok(PacketResponse::Ok(response)) => PacketResponse::Ok(response),
-            Ok(PacketResponse::Fail(response)) => {
-                if response.status.get() == 255 {
-                    logging!("ScaffoldingClient",  "API {}:{} invocation failed: Server response an error {}", kind.0, kind.1, String::from_utf8_lossy(&response.data));
+            Ok(response) => {
+                match &response {
+                    PacketResponse::Fail(response) if response.status.get() == 255 => {
+                        logging!("ScaffoldingClient", "API {}:{} invocation failed: Server response an error {}", kind.0, kind.1, String::from_utf8_lossy(&response.data));
+                    }
+                    PacketResponse::ConnectionLost(e) => {
+                        logging!("ScaffoldingClient", "API {}:{} invocation failed: {}", kind.0, kind.1, e);
+                    }
+                    PacketResponse::DisconnectedPeacefully => logging!("ScaffoldingClient", "Disconnected peacefully."),
+                    _ => {}
                 }
-                PacketResponse::Fail(response)
+
+                response
             }
-            Ok(PacketResponse::Disconnected) | Err(_) => {
-                logging!("ScaffoldingClient", "API {}:{} invocation failed: Session has been closed.", kind.0, kind.1);
-                PacketResponse::Disconnected
-            }
+            Err(_) => PacketResponse::InternalException
         }
     }
 

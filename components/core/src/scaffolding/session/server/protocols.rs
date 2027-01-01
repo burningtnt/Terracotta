@@ -1,10 +1,9 @@
 use crate::controller::{AppState, AppStateCapture};
 use crate::scaffolding::connect::server::Response;
-use crate::scaffolding::profile::ProfileSnapshot;
+use crate::scaffolding::profile::{ProfileKind, ProfileSnapshot, TypedProfile};
 use crate::scaffolding::session::server::HostSession;
 use anyhow::Context;
 use serde::Serializer as _;
-use serde::ser::SerializeSeq;
 use serde_json::{Serializer, Value};
 use std::io;
 use crate::logging;
@@ -65,13 +64,20 @@ impl Handler {
                     }
                 }
             },
+            c:server_port => {
+                let state = capture.try_capture().await;
+                let Some(AppState::Host { session: HostSession::Tier2(tier2), .. }) = state.as_deref() else {
+                    return Ok(32);
+                };
+                response.write(&tier2.port().to_be_bytes());
+            },
             c:player_ping => {
-                let value: Value = serde_json::from_str(&String::from_utf8_lossy(request))?;
+                let value: Value = serde_json::from_slice(request)?;
                 let object = value.as_object().ok_or(anyhow::anyhow!("value must be an object."))?;
 
                 let name = object.get("name").and_then(|s| s.as_str()).context("name must be a string.")?;
-                let machine_id = object.get("name").and_then(|s| s.as_str()).context("machine_id must be a string.")?;
-                let vendor = object.get("name").and_then(|s| s.as_str()).context("vendor must be a string.")?;
+                let machine_id = object.get("machine_id").and_then(|s| s.as_str()).context("machine_id must be a string.")?;
+                let vendor = object.get("vendor").and_then(|s| s.as_str()).context("vendor must be a string.")?;
 
                 let mut capture = capture.try_capture().await;
                 let Some(AppState::Host { session: HostSession::Tier2(tier2), ..}) = capture.as_deref_mut() else {
@@ -79,7 +85,7 @@ impl Handler {
                 };
 
                 if tier2.profiles.update(ProfileSnapshot { machine_id, name, vendor })? {
-                    logging!("ScaffoldingHost", "Player profile updated: {:?}", tier2.profiles.profiles().collect::<Vec<_>>());
+                    logging!("ScaffoldingHost", "Guest profiles updated: {:?}", tier2.remote_profiles().collect::<Vec<_>>());
                 }
             },
             c:player_profiles_list => {
@@ -88,12 +94,8 @@ impl Handler {
                     anyhow::bail!("The server is down!");
                 };
 
-                let mut serilizer = Serializer::new(response);
-                let mut sequence = serilizer.serialize_seq(None)?;
-                for profile in tier2.profiles.profiles() {
-                    sequence.serialize_element(profile)?;
-                }
-                SerializeSeq::end(sequence)?;
+                let host = TypedProfile { profile: tier2.local_profile(), kind: ProfileKind::Host };
+                Serializer::new(response).collect_seq(std::iter::once(host).chain(tier2.remote_profiles()))?;
             },
             _ => {
                 response.write(b"Requested protocol hasn't been implemented.");

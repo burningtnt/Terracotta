@@ -8,7 +8,7 @@ lock.workspace = true
 
 jvmti-bindings = { workspace = true, features = ["embed"] }
 scopeguard.workspace = true
-java-bytecode.workspace = true
+jbytecode.workspace = true
 anyhow.workspace = true
 parking_lot.workspace = true
 ureq = { workspace = true, default-features = false, features = [] }

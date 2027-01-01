@@ -153,7 +153,7 @@ unsafe fn read_port(handle: HANDLE) -> io::Result<u16> {
     let read: unsafe extern "system" fn(HANDLE, *mut u8, u32, *mut u32, *mut OVERLAPPED) -> BOOL = ReadFile;
 
     let mut buf = [0u8; 2];
-    unsafe { access_port(handle, &mut buf, &read)? };
+    unsafe { run_io(handle, &mut buf, &read)? };
     Ok(u16::from_le_bytes(buf))
 }
 
@@ -162,12 +162,12 @@ unsafe fn write_port(handle: HANDLE, value: u16) -> io::Result<()> {
     let write: unsafe extern "system" fn(HANDLE, *const u8, u32, *mut u32, *mut OVERLAPPED) -> BOOL = WriteFile;
 
     let mut buf = value.to_le_bytes();
-    unsafe { access_port(handle, &mut buf, transmute(&write), )? };
+    unsafe { run_io(handle, &mut buf, transmute(&write), )? };
     Ok(())
 }
 
 #[inline]
-unsafe fn access_port(
+unsafe fn run_io(
     handle: HANDLE,
     buf: &mut [u8],
     function: &unsafe extern "system" fn (HANDLE, *mut u8, u32, *mut u32, *mut OVERLAPPED) -> BOOL,
@@ -188,7 +188,7 @@ unsafe fn access_port(
         if error != ERROR_IO_PENDING {
             return Err(io::Error::from_raw_os_error(error as _));
         } else {
-            if unsafe { GetOverlappedResult(handle, &mut overlapped, &mut count, TRUE) } == FALSE {
+            if unsafe { GetOverlappedResult(handle, &overlapped, &mut count, TRUE) } == FALSE {
                 return Err(io::Error::last_os_error());
             }
         }

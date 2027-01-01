@@ -12,15 +12,17 @@ pub fn new(port: u16) -> Receiver<Option<bool>> {
     let (sender, receiver) = channel::<Option<bool>>(None);
     tokio::spawn(async move {
         let mut last_success = Instant::now();
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
         loop {
             tokio::select! {
-                _ = sender.closed() => {},
-                result = connect(port) => {
-                    if result.unwrap_or(false) || last_success.elapsed() < Duration::from_secs(5) {
-                        let _ = sender.send(Some(true));
+                _ = sender.closed() => return,
+                _ = interval.tick() => {
+                    if matches!(tokio::time::timeout(Duration::from_secs(1), connect(port)).await, Ok(Ok(true))) {
                         last_success = Instant::now();
-                    } else {
-                        let _ = sender.send(Some(false));
+                    }
+                    let alive = last_success.elapsed() < Duration::from_secs(5);
+                    if sender.send(Some(alive)).is_err() || !alive {
+                        return;
                     }
                 }
             }

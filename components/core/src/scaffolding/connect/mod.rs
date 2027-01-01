@@ -1,3 +1,4 @@
+use std::io;
 use std::num::NonZeroU8;
 use std::ops::Deref;
 use std::time::Duration;
@@ -42,7 +43,9 @@ impl PacketResponseFail {
 pub enum PacketResponse {
     Ok(PacketResponseOk),
     Fail(PacketResponseFail),
-    Disconnected,
+    DisconnectedPeacefully,
+    ConnectionLost(io::Error),
+    InternalException,
 }
 
 impl PacketResponse {

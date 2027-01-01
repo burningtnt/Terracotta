@@ -49,15 +49,24 @@ impl ScaffoldingServer {
 
             loop {
                 tokio::select! {
-                    _ = cancel.cancelled() => {}
+                    _ = cancel.cancelled() => return,
                     incoming = listener.accept() => {
                         if let Ok((mut stream, _)) = incoming {
                             let handlers = handlers.clone();
+                            let cancel = cancel.clone();
                             tokio::spawn(async move {
                                 let Ok(connection_id) = rand::rng().try_next_u32();
                                 logging!("ScaffoldingServer", "Connection {:08X} accepted", connection_id);
-                                if let Err(e) = handle_connection(&mut stream, handlers.as_ref()).await {
-                                    logging!("ScaffoldingServer", "Connection {:08X} lost: {:?}", connection_id, e);
+                                loop {
+                                    tokio::select! {
+                                        _ = cancel.cancelled() => return,
+                                        result = handle_request(&mut stream, &handlers) => {
+                                            if let Err(e) = result {
+                                                logging!("ScaffoldingServer", "Connection {:08X} lost: {:?}", connection_id, e);
+                                                return;
+                                            }
+                                        }
+                                    }
                                 }
                             });
                         }
@@ -80,20 +89,20 @@ impl Drop for ScaffoldingServer {
     }
 }
 
-async fn handle_connection(stream: &mut TcpStream, handler: &Handler) -> anyhow::Result<()> {
-    async fn read_sized(stream: &mut TcpStream) -> anyhow::Result<Vec<u8>> {
-        let size = stream.read_u8().await?;
-        let mut body = vec![0u8; size as usize];
-        stream.read_exact(&mut body).await?;
-        Ok(body)
-    }
-
-    let kind = String::from_utf8(read_sized(stream).await?)?;
+async fn handle_request(stream: &mut TcpStream, handler: &Handler) -> anyhow::Result<()> {
+    let mut kind = vec![0u8; stream.read_u8().await? as usize];
+    stream.read_exact(&mut kind).await?;
+    let kind = std::str::from_utf8(&kind)?;
     let (namespace, path) = kind.split_once(':').context("Cannot locate 'namespace:path': no :")?;
     if path.contains(':') {
         bail!("Cannot locate 'namespace:path': multiple :")
     }
-    let request_body = read_sized(stream).await?;
+    let size = stream.read_u32().await?;
+    let mut request_body = Vec::new();
+    stream.take(u64::from(size)).read_to_end(&mut request_body).await?;
+    if request_body.len() != size as usize {
+        bail!("Incomplete request body")
+    }
 
     let mut response = Vec::with_capacity(64);
     let code = handler.handle(namespace, path, &request_body, &mut Response { data: &mut response }).await
@@ -108,7 +117,7 @@ async fn handle_connection(stream: &mut TcpStream, handler: &Handler) -> anyhow:
 
     let mut head = [0u8; 5];
     head[0] = code;
-    head[1..5].copy_from_slice(&u32::to_be_bytes((response.len() - 5) as _));
+    head[1..5].copy_from_slice(&u32::try_from(response.len())?.to_be_bytes());
 
     stream.write_all(&head).await?;
     stream.write_all(&response).await?;

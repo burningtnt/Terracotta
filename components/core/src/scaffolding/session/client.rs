@@ -2,14 +2,14 @@ use crate::controller::{AppState, AppStateCapture, ConnectionDifficulty, Excepti
 use crate::easytier::argument::{Argument, PortForward, Proto};
 use crate::easytier::{EasyTier, EasyTierMember};
 use crate::ports::PortRequest;
-use crate::scaffolding::connect::PacketResponse;
+use crate::scaffolding::connect::{PacketResponse, PacketResponseOk};
 use crate::scaffolding::connect::client::ScaffoldingClient;
-use crate::scaffolding::profile::{ClientProfileStorage, Profile, ProfileKind};
+use crate::scaffolding::profile::{ClientProfileStorage, Profile, ProfileKind, TypedProfile};
 use crate::scaffolding::session::default_arguments;
 use crate::{context, easytier, logging};
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 use std::str::FromStr;
-use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::DropGuard;
 
@@ -40,8 +40,21 @@ impl ClientSessionTier2 {
         self.port
     }
 
-    pub fn profiles(&self) -> impl Iterator<Item=&'_ Profile> {
-        self.profiles.profiles()
+    pub fn local_profile(&self) -> &Profile {
+        self.profiles.local_profile()
+    }
+
+    pub fn host_profile(&self) -> &Profile {
+        self.profiles.host_profile()
+    }
+
+    pub fn guest_profiles(&self) -> &[Profile] {
+        self.profiles.guest_profiles()
+    }
+
+    pub fn remote_profiles(&self) -> impl Iterator<Item=TypedProfile<&Profile>> {
+        std::iter::once(TypedProfile { profile: self.host_profile(), kind: ProfileKind::Host })
+            .chain(self.guest_profiles().iter().map(|profile| TypedProfile { profile, kind: ProfileKind::Guest }))
     }
 
     pub fn profile_version(&self) -> u32 {
@@ -74,15 +87,24 @@ impl ClientSession {
                 return raise(capture, ExceptionType::EasyTierCrashed { is_host: false}).await;
             };
 
-            tokio::select! {
-                _ = capture.cancel_token_owned() => {},
-                _ = Self::tier1(capture.clone(), machine_id, name, vendor, easytier.as_ref()) => {}
-                _ = easytier.stopped() => raise(capture, ExceptionType::EasyTierCrashed { is_host: false}).await,
+            let result = tokio::select! {
+                _ = capture.cancel_token_owned() => return,
+                result = Self::tier1(&capture, machine_id, name, vendor, easytier.as_ref()) => result,
+                _ = easytier.stopped() => Err(ExceptionType::EasyTierCrashed { is_host: false }),
+            };
+            if let Err(kind) = result {
+                raise(capture, kind).await;
             }
         });
     }
 
-    async fn tier1(capture: AppStateCapture, machine_id: String, name: String, vendor: String, easytier: &dyn EasyTier) {
+    async fn tier1(
+        capture: &AppStateCapture,
+        machine_id: String,
+        name: String,
+        vendor: String,
+        easytier: &dyn EasyTier,
+    ) -> Result<(), ExceptionType> {
         // Stage 1: Wait for easytier to initialize the network and locate Scaffolding Server
 
         let (local_nat, server_nat, server_address, scaffolding_remote) = 'local_port: {
@@ -123,13 +145,13 @@ impl ClientSession {
             }
 
             logging!("ScaffoldingGuest", "Cannot find scaffolding server.");
-            return raise(capture, ExceptionType::ConnectionCannotEstablish).await;
+            return Err(ExceptionType::ConnectionCannotEstablish);
         };
 
         let difficulty = easytier::calc_conn_difficulty(&local_nat, &server_nat);
         logging!("ScaffoldingGuest", "Scaffolding Server is at {}:{}, connection difficulty = {:?}", server_address, scaffolding_remote, difficulty);
 
-        let Some(container) = capture.try_capture().await else { return };
+        let Some(container) = capture.try_capture().await else { return Ok(()) };
         container.update(|state| {
             let AppState::Guest { session, .. } = state else { unreachable!() };
             *session = ClientSession::Tier1(ClientSessionTier1 { difficulty });
@@ -141,7 +163,7 @@ impl ClientSession {
             Ok(scaffolding_local) => scaffolding_local,
             Err(e) => {
                 logging!("ScaffoldingGuest", "Cannot connect to scaffolding server: {}", e);
-                return raise(capture, ExceptionType::ConnectionLost).await;
+                return Err(ExceptionType::ConnectionLost);
             }
         };
 
@@ -151,7 +173,7 @@ impl ClientSession {
             proto: Proto::TCP,
         }]).await {
             logging!("ScaffoldingGuest", "Cannot create a port-forward {} -> {} for Scaffolding Connection: {:?}", scaffolding_local, scaffolding_remote, e);
-            return raise(capture, ExceptionType::EasyTierCrashed { is_host: false}).await;
+            return Err(ExceptionType::EasyTierCrashed { is_host: false});
         }
 
         let session = 'session: {
@@ -160,85 +182,50 @@ impl ClientSession {
 
                 const FINGERPRINT: [u8; 16] = [0x41, 0x57, 0x48, 0x44, 0x86, 0x37, 0x40, 0x59, 0x57, 0x44, 0x92, 0x43, 0x96, 0x99, 0x85, 0x01];
 
-                if let Ok(session) = ScaffoldingClient::open(IpAddr::V4(Ipv4Addr::LOCALHOST), scaffolding_local) &&
-                    let PacketResponse::Ok(response) = session.send(("c", "ping"), |body| body.extend_from_slice(&FINGERPRINT)).await &&
-                    response.len() == 16 && FINGERPRINT.eq(&*response)
-                {
-                    logging!("ScaffoldingGuest", "Scaffolding Server has been verified.");
-
-                    let session = Arc::new(session);
-
-                    let mut session2 = session.clone();
-                    let capture = capture.clone();
-                    let machine_id = machine_id.clone();
-                    let name = name.clone();
-                    let vendor = vendor.clone();
-                    tokio::spawn(async move {
-                        let mut interval = tokio::time::interval(Duration::from_secs(10));
-                        loop {
-                            interval.tick().await;
-                            match Arc::try_unwrap(session2) {
-                                Ok(_) => return,
-                                Err(session) => session2 = session,
-                            }
-
-                            let PacketResponse::Ok(_) = session2.send(("c", "player_ping"), |body| {
-                                serde_json::to_writer(body, &serde_json::json!({
-                                    "machine_id": machine_id,
-                                    "name": name,
-                                    "vendor": vendor
-                                })).expect("Vec's io::Write implementation should never fail.");
-                            }).await else {
-                                return raise(capture, ExceptionType::ScaffoldingInternalException).await;
-                            };
-                        }
-                    });
-
-                    break 'session session;
+                let Ok(session) = ScaffoldingClient::open(IpAddr::V4(Ipv4Addr::LOCALHOST), scaffolding_local) else {
+                    continue;
+                };
+                match request(&session, "ping", &FINGERPRINT).await {
+                    Ok(body) if *body == FINGERPRINT => {
+                        logging!("ScaffoldingGuest", "Scaffolding Server has been verified.");
+                        break 'session session;
+                    }
+                    Ok(_) => return Err(ExceptionType::ScaffoldingInternalException),
+                    Err(ExceptionType::MinecraftServerClosed | ExceptionType::ConnectionLost) => continue,
+                    Err(kind) => return Err(kind),
                 }
             }
 
             logging!("ScaffoldingGuest", "Cannot connect to scaffolding server: Failed after 60x retries.");
-            return raise(capture, ExceptionType::ConnectionCannotEstablish).await;
+            return Err(ExceptionType::ConnectionCannotEstablish);
         };
 
         // Stage 3: Setup Minecraft connection
+        let local = Profile::new(machine_id.clone(), name, vendor);
+        let heartbeat = serde_json::to_vec(&local).expect("Profile serialization cannot fail");
+        let (host, guests) = fetch_profiles(&session, &heartbeat, &machine_id, None).await?;
+        let host_id = host.machine_id().to_owned();
+
         let host_hash = {
-            let PacketResponse::Ok(response) = session.send(("c", "player_profiles_list"), |_| {}).await else {
-                return raise(capture, ExceptionType::ScaffoldingInternalException).await;
-            };
-
-            let Some(profile) = serde_json::from_slice::<Vec<Profile>>(&response)
-                .ok()
-                .and_then(
-                    |profiles| profiles.into_iter()
-                        .find(|profile| profile.kind() == ProfileKind::Host)
-                ) else {
-                logging!("ScaffoldingGuest", "Cannot fetch player profiles: illegal json response {}", String::from_utf8_lossy(&response));
-                return raise(capture, ExceptionType::ScaffoldingInternalException).await;
-            };
-
-            let hash = profile.machine_id().as_bytes().iter().fold(
+            let hash = host_id.as_bytes().iter().fold(
                 0xcbf29ce484222325u64,
                 |hash, &byte| (hash ^ byte as u64).wrapping_mul(0x100000001b3),
             );
             (hash ^ (hash >> 32) ^ (hash >> 16) ^ (hash >> 8)) as u8
         };
+        let profiles = ClientProfileStorage::new(host, guests, local);
 
-        let mc_remote = if let PacketResponse::Ok(response) = session.send(("c", "server_port"), |_| {}).await
-            && response.len() == 2
-        {
-            u16::from_be_bytes([response[0], response[1]])
-        } else {
-            logging!("ScaffoldingGuest", "Cannot connect to scaffolding server: Cannot access server_port");
-            return raise(capture, ExceptionType::ConnectionLost).await;
+        let response = request(&session, "server_port", &[]).await?;
+        let Ok(bytes) = response.as_ref().try_into() else {
+            return Err(ExceptionType::ScaffoldingInternalException);
         };
+        let mc_remote = u16::from_be_bytes(bytes);
 
         let mc_local = match (PortRequest::Minecraft { slot: host_hash }.request()) { // Port are computed based on the server to make address-based mods happy
             Ok(mc_local) => mc_local,
             Err(e) => {
                 logging!("ScaffoldingGuest", "Cannot connect to scaffolding server: {}", e);
-                return raise(capture, ExceptionType::ConnectionLost).await;
+                return Err(ExceptionType::ConnectionLost);
             }
         };
 
@@ -265,7 +252,7 @@ impl ClientSession {
             },
         ]).await {
             logging!("ScaffoldingGuest", "Cannot create a port-forward {} -> {} for Minecraft Connection: {:?}", mc_local, mc_remote, e);
-            return raise(capture, ExceptionType::EasyTierCrashed { is_host: false}).await;
+            return Err(ExceptionType::EasyTierCrashed { is_host: false});
         }
 
         let _ = easytier.add_port_forward(&[ // Optional tunnels to make UDP-based mods happy
@@ -283,9 +270,8 @@ impl ClientSession {
 
         // Stage 5: Update global state
         let broadcast = context!().broadcast_lan_world(mc_local).await.drop_guard();
-        let profiles = ClientProfileStorage::new(machine_id.clone(), name.clone(), vendor.clone());
 
-        let Some(container) = capture.try_capture().await else { return };
+        let Some(container) = capture.try_capture().await else { return Ok(()) };
         container.update(move |state| {
             let AppState::Guest { session, .. } = state else { unreachable!() };
             *session = ClientSession::Tier2(ClientSessionTier2 { port: mc_local, _fake_server: broadcast, profiles })
@@ -293,34 +279,75 @@ impl ClientSession {
 
         // Stage 6: Update player list
 
-        let mut interval = tokio::time::interval(Duration::from_secs(10));
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        interval.tick().await;
         loop {
-            let PacketResponse::Ok(response) = session.send(("c", "player_profiles_list"), |_| {}).await else {
-                return raise(capture, ExceptionType::ScaffoldingInternalException).await;
-            };
-
-            let server_profiles = match serde_json::from_slice::<Vec<Profile>>(&response) {
-                Ok(profiles) => profiles,
-                Err(_) => {
-                    logging!("ScaffoldingGuest", "Cannot fetch player profiles: illegal json response {}", String::from_utf8_lossy(&response));
-                    return raise(capture, ExceptionType::ScaffoldingInternalException).await;
-                }
-            };
-
-
-            let result = {
-                let Some(mut container) = capture.try_capture().await else { return };
-                let AppState::Guest { session: ClientSession::Tier2(ClientSessionTier2 { profiles: client_profiles, .. }), .. } = &mut *container else { unreachable!() };
-                client_profiles.set(&server_profiles)
-            };
-            if let Err(e) = result {
-                logging!("ScaffoldingGuest", "Received illegal player information: {:?}", e);
-                return raise(capture, ExceptionType::ScaffoldingInternalException).await;
-            }
-
             interval.tick().await;
+            let (_, guests) = fetch_profiles(&session, &heartbeat, &machine_id, Some(&host_id)).await?;
+            let Some(mut container) = capture.try_capture().await else { return Ok(()) };
+            let AppState::Guest { session: ClientSession::Tier2(tier2), .. } = &mut *container else { unreachable!() };
+            tier2.profiles.set(guests);
         }
     }
+}
+
+async fn request(client: &ScaffoldingClient, path: &str, payload: &[u8]) -> Result<PacketResponseOk, ExceptionType> {
+    match client.send(("c", path), |body| body.extend_from_slice(payload)).await {
+        PacketResponse::Ok(body) => Ok(body),
+        PacketResponse::DisconnectedPeacefully => Err(ExceptionType::MinecraftServerClosed),
+        PacketResponse::ConnectionLost(_) => Err(ExceptionType::ConnectionLost),
+        PacketResponse::InternalException => Err(ExceptionType::ScaffoldingInternalException),
+        PacketResponse::Fail(error) => Err(match (path, error.status().get()) {
+            ("server_port", 32) => ExceptionType::MinecraftServerClosed,
+            // v0.4.2 reports a closed room as a handler error.
+            (_, 255) if path != "ping" &&
+                String::from_utf8_lossy(&error).contains("IllegalStateException: Expecting HostOk.") => {
+                ExceptionType::MinecraftServerClosed
+            }
+            _ => ExceptionType::ScaffoldingInternalException,
+        }),
+    }
+}
+
+async fn fetch_profiles(
+    client: &ScaffoldingClient,
+    heartbeat: &[u8],
+    machine_id: &str,
+    expected_host: Option<&str>,
+) -> Result<(Profile, Vec<Profile>), ExceptionType> {
+    request(client, "player_ping", heartbeat).await?;
+    let response = request(client, "player_profiles_list", &[]).await?;
+    let invalid = |reason: &str| {
+        logging!("ScaffoldingGuest", "Invalid player profiles: {}", reason);
+        ExceptionType::ScaffoldingInternalException
+    };
+    let profiles = serde_json::from_slice::<Vec<TypedProfile>>(&response).map_err(|e| invalid(&e.to_string()))?;
+    let mut ids = HashSet::with_capacity(profiles.len());
+    if profiles.iter().any(|p| !ids.insert(p.profile.machine_id())) {
+        return Err(invalid("Duplicate machine ID"));
+    }
+    let mut host = None;
+    let mut guests = Vec::with_capacity(profiles.len().saturating_sub(1));
+    for TypedProfile { profile, kind } in profiles {
+        match kind {
+            ProfileKind::Host => {
+                if host.is_some() {
+                    return Err(invalid("Multiple host profiles"));
+                }
+                if profile.machine_id() == machine_id {
+                    return Err(invalid("Host and local machine IDs conflict"));
+                }
+                if expected_host.is_some_and(|id| id != profile.machine_id()) {
+                    return Err(invalid("Host machine ID changed"));
+                }
+                host = Some(profile);
+            }
+            ProfileKind::Guest if profile.machine_id() != machine_id => guests.push(profile),
+            ProfileKind::Guest => {}
+        }
+    }
+    Ok((host.ok_or_else(|| invalid("Missing host profile"))?, guests))
 }
 
 async fn raise(capture: AppStateCapture, kind: ExceptionType) {

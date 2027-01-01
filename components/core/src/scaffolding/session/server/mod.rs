@@ -4,7 +4,7 @@ use crate::controller::{AppState, AppStateCapture, ExceptionType, Room};
 use crate::easytier::argument::Argument;
 use crate::ports::PortRequest;
 use crate::scaffolding::connect::server::ScaffoldingServer;
-use crate::scaffolding::profile::{Profile, ServerProfileStorage};
+use crate::scaffolding::profile::{Profile, ServerProfileStorage, TypedProfile};
 use crate::scaffolding::session::default_arguments;
 use crate::scaffolding::session::server::protocols::Handler;
 use crate::{context, logging};
@@ -41,8 +41,12 @@ impl HostSessionTier2 {
         self.port
     }
 
-    pub fn profiles(&self) -> impl Iterator<Item=&'_ Profile> {
-        self.profiles.profiles()
+    pub fn local_profile(&self) -> &Profile {
+        self.profiles.local_profile()
+    }
+
+    pub fn remote_profiles(&self) -> impl Iterator<Item=TypedProfile<&Profile>> {
+        self.profiles.remote_profiles()
     }
 
     pub fn profile_version(&self) -> u32 {
@@ -149,7 +153,18 @@ impl HostSession {
             }),
         });
 
-        easytier.stopped().await;
+        let stopped = easytier.stopped();
+        tokio::pin!(stopped);
+        loop {
+            select! {
+                _ = &mut stopped => break,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {
+                    let Some(mut container) = capture.try_capture().await else { return };
+                    let AppState::Host { session: HostSession::Tier2(tier2), .. } = &mut *container else { return };
+                    tier2.profiles.expire_guests();
+                }
+            }
+        }
         drop(scaffolding);
         if let Some(container) = capture.try_capture().await {
             container.set(AppState::Exception { kind: ExceptionType::EasyTierCrashed { is_host: true } });

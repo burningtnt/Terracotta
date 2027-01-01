@@ -1,12 +1,10 @@
 extern crate core;
 
-use crate::easytier::EasyTierFiles;
 use indicatif::MultiProgress;
 use std::env;
 use std::ffi::OsStr;
 use std::process::Command;
 
-mod easytier;
 mod progress;
 
 const TARGET: &str = env!("XTASK_TARGET");
@@ -44,8 +42,6 @@ fn main() {
 
 fn build_dev(progress: &MultiProgress) {
     delegate(CARGO, ["build", "--target", TARGET, "--package", "platform-pc", "--package", "jvmti-agent"]);
-    EasyTierFiles::current_target()
-        .extract_to(join!(ROOT, "target/debug"), progress);
 
     progress::copy_file(
         progress, "Executable PDB",

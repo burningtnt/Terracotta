@@ -41,7 +41,8 @@ async fn state(_guard: NonBrowser) -> Json<Value> {
             revision, "tier2",
             "room": room.code,
             "profile_version": tier2.profile_version(),
-            "profiles": tier2.profiles().collect::<Vec<_>>()
+            "host_profile": tier2.local_profile(),
+            "guest_profiles": tier2.remote_profiles().map(|p| p.profile).collect::<Vec<_>>()
         ),
         AppState::Guest { room, session: ClientSession::Tier0 } => response!(revision, "guest-tier0", "room": room.code),
         AppState::Guest { room, session: ClientSession::Tier1(tier1) } => response!(
@@ -61,7 +62,9 @@ async fn state(_guard: NonBrowser) -> Json<Value> {
             "room": room.code,
             "server_address": if tier2.port() == 25565 { "127.0.0.1".into() } else { format!("127.0.0.1:{}", tier2.port()) },
             "profile_version": tier2.profile_version(),
-            "profiles": tier2.profiles().collect::<Vec<_>>()
+            "local_profile": tier2.local_profile(),
+            "host_profile": tier2.host_profile(),
+            "guest_profiles": tier2.guest_profiles()
         ),
 
         AppState::Exception { kind } => response!(

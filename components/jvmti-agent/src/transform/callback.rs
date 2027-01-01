@@ -1,4 +1,5 @@
 use crate::{report, RUNTIME};
+use jbytecode::{Constant, Mutf8, make_scope};
 use jvmti_bindings::prelude::jni::*;
 use jvmti_bindings::prelude::*;
 use lan_protocol::LanServer;
@@ -9,8 +10,24 @@ pub fn callback_class_name() -> String {
     format!("net/burningtnt/terracotta/JVMTICallbacks_{:016X}", ptr::from_ref(&RUNTIME).addr())
 }
 
-pub fn callback_class_body() -> &'static [u8] {
-    include_bytes!("../../java/Multicasts.class")
+pub fn callback_class_body(name: &str) -> anyhow::Result<Vec<u8>> {
+    let descriptor = format!("L{name};");
+    make_scope!(scope);
+    let mut class = scope.parse(include_bytes!("../../java/Multicasts.class"))?;
+    let original = class.this_class_name()?;
+    let original_descriptor = format!("L{original};");
+
+    let replacements = class.constant_pool.iter().filter_map(|(index, constant)| {
+        match constant {
+            Constant::Utf8(value) if *value == original => Some((index, name)),
+            Constant::Utf8(value) if *value == original_descriptor => Some((index, descriptor.as_str())),
+            _ => None,
+        }
+    }).collect::<Vec<_>>();
+    for (index, value) in replacements {
+        class.constant_pool.replace(index, Constant::Utf8(Mutf8::try_from(value)?))?;
+    }
+    Ok(class.to_bytes()?)
 }
 
 pub fn callback_class_natives() -> [JNINativeMethod; 3] {
@@ -35,7 +52,7 @@ pub fn callback_class_natives() -> [JNINativeMethod; 3] {
     [
         make!("onSend", "([BII)V", on_send),
         make!("onReceive", "()[B", on_recv),
-        make!("setAccessible", "(Ljava/lang/reflect/AccessibleObject;)I", set_accessible)
+        make!("setAccessible", "(Ljava/lang/reflect/AccessibleObject;)V", set_accessible)
     ]
 }
 
@@ -72,12 +89,12 @@ unsafe extern "system" fn on_recv(env: *mut JNIEnv, _: jclass) -> jbyteArray {
     }
 }
 
-unsafe extern "system" fn set_accessible(env: *mut JNIEnv, _: jclass, object: jobject) -> jint {
+unsafe extern "system" fn set_accessible(env: *mut JNIEnv, _: jclass, object: jobject) {
+    // SAFETY: The native callback receives a thread-local JNIEnv and an AccessibleObject.
     unsafe {
         let env = JniEnv::from_raw(env);
-        let Some(ao) = env.find_class_cstr(c"java/lang/reflect/AccessibleObject") else { return 1; };
-        let Some(mid) = env.get_method_id_cstr(ao, c"setAccessible", c"setAccessible(Z)V") else { return 2; };
+        let Some(ao) = env.find_class_cstr(c"java/lang/reflect/AccessibleObject") else { return; };
+        let Some(mid) = env.get_method_id_cstr(ao, c"setAccessible", c"(Z)V") else { return; };
         env.call_nonvirtual_void_method(object, ao, mid, &[jvalue { z: true as jboolean }]);
-        0
     }
 }

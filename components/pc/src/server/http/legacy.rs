@@ -3,9 +3,25 @@ use rocket::serde::json::Json;
 use rocket::{get, http::Status, routes, Rocket, Build};
 use serde_json::{Value, json};
 use terracotta::controller::{AppState, ConnectionDifficulty, ExceptionType, Room};
+use terracotta::scaffolding::profile::{Profile, ProfileKind, TypedProfile};
 use terracotta::scaffolding::session::client::ClientSession;
 use terracotta::scaffolding::session::server::HostSession;
 use crate::server::http::NonBrowser;
+
+fn legacy_profiles<'a>(local: &Profile, local_kind: &str, remotes: impl Iterator<Item=TypedProfile<&'a Profile>>) -> Vec<Value> {
+    fn entry(profile: &Profile, kind: &str) -> Value {
+        let mut value = json!(profile);
+        value["kind"] = json!(kind);
+        value
+    }
+
+    std::iter::once(entry(local, local_kind)).chain(remotes.map(|remote| {
+        entry(remote.profile, match remote.kind {
+            ProfileKind::Host => "Host",
+            ProfileKind::Guest => "Guest",
+        })
+    })).collect()
+}
 
 #[get("/")]
 async fn get_state(_guard: NonBrowser) -> Json<Value> {
@@ -24,7 +40,8 @@ async fn get_state(_guard: NonBrowser) -> Json<Value> {
             json!({"state": "host-starting", "index": index, "room": room.code})
         }
         AppState::Host { room, session: HostSession::Tier2(tier2) } => {
-            json!({"state": "host-ok", "index": index, "room": room.code, "profile_index": tier2.profile_version(), "profiles": tier2.profiles().collect::<Vec<_>>()})
+            let profiles = legacy_profiles(tier2.local_profile(), "Host", tier2.remote_profiles());
+            json!({"state": "host-ok", "index": index, "room": room.code, "profile_index": tier2.profile_version(), "profiles": profiles})
         }
 
         AppState::Guest { room, session: ClientSession::Tier0 } => {
@@ -42,7 +59,8 @@ async fn get_state(_guard: NonBrowser) -> Json<Value> {
         }
         AppState::Guest { session: ClientSession::Tier2(tier2), .. } => {
             let url = if tier2.port() == 25565 { "127.0.0.1".into() } else { format!("127.0.0.1:{}", tier2.port()) };
-            json!({"state": "guest-ok", "index": index, "url": url, "profile_index": tier2.profile_version(), "profiles": tier2.profiles().collect::<Vec<_>>()})
+            let profiles = legacy_profiles(tier2.local_profile(), "Local", tier2.remote_profiles());
+            json!({"state": "guest-ok", "index": index, "url": url, "profile_index": tier2.profile_version(), "profiles": profiles})
         }
 
         AppState::Exception { kind, .. } => {

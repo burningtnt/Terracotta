@@ -4,7 +4,7 @@ edition = "2024"
 
 [dependencies]
 terracotta = { path = "../core" }
-easytier = { workspace = true, default-features = false, features = ["default"] }
+easytier.workspace = true
 easytier-core = {workspace = true,default-features = false, features = ["web-client"] }
 tokio.workspace = true
 tokio-util.workspace = true

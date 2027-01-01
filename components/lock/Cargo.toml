@@ -1,0 +1,8 @@
+[package]
+name = "lock"
+edition = "2024"
+
+[dependencies]
+anyhow.workspace = true
+scopeguard.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_IO", "Win32_System_Threading", "Win32_Storage"] }

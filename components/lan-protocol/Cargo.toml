@@ -1,0 +1,3 @@
+[package]
+name = "lan-protocol"
+edition = "2024"

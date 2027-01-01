@@ -1,0 +1,8 @@
+[package]
+name = "xtask"
+edition = "2024"
+build = "build.rs"
+
+[dependencies]
+owo-colors = { path = "C:/Users/Jacky/Downloads/owo-colors"} # TODO: Replace this with the official owo-colors lib. I didn't make any change to its code.
+indicatif = "0"

@@ -1,0 +1,17 @@
+[package]
+name = "et-linkage"
+edition = "2024"
+
+[dependencies]
+terracotta = { path = "../core" }
+easytier.workspace = true
+easytier-core = {workspace = true,default-features = false, features = ["web-client"] }
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+anyhow.workspace = true
+cidr.workspace = true
+async-trait.workspace = true
+
+[build-dependencies]
+toml.workspace = true
